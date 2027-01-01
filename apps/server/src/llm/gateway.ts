@@ -9,10 +9,13 @@ import { masker, type People } from "./mask.ts";
 /** US dollars per million tokens. An estimate: change it here if the price list changes. */
 const PRICE = { input: 0.25, cached: 0.025, output: 2 };
 
+/** Written out, because without it the library takes OPENAI_BASE_URL for every key. */
+const OPENAI_ITSELF = "https://api.openai.com/v1";
+
 /** The base URL belongs to the first key only. The backup goes to OpenAI itself, so it works when the first address is down. */
 const providers = [
   createOpenAI({ apiKey: config.OPENAI_API_KEY, baseURL: config.OPENAI_BASE_URL }),
-  ...(config.OPENAI_API_KEY_FALLBACK ? [createOpenAI({ apiKey: config.OPENAI_API_KEY_FALLBACK })] : []),
+  ...(config.OPENAI_API_KEY_FALLBACK ? [createOpenAI({ apiKey: config.OPENAI_API_KEY_FALLBACK, baseURL: OPENAI_ITSELF })] : []),
 ];
 
 const MASKED = "People's names are replaced by marks such as [NAME_1]. Copy a mark exactly where you would write that name.";
