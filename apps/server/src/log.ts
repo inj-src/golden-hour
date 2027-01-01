@@ -10,8 +10,16 @@ export function scrubData<T>(value: T): T {
   return value === undefined ? value : JSON.parse(scrub(JSON.stringify(value)));
 }
 
-const write = (level: string, message: string, data?: unknown) =>
-  console.log(scrub(JSON.stringify({ time: new Date().toISOString(), level, message, data })));
+/** The newest lines, so an admin can search them in the panel. Each is the same text that went to the server's log. */
+const recent: string[] = [];
+export const recentLines = (text: string) => recent.filter((line) => line.toLowerCase().includes(text.toLowerCase())).slice(-200).reverse();
+
+const write = (level: string, message: string, data?: unknown) => {
+  const line = scrub(JSON.stringify({ time: new Date().toISOString(), level, message, data }));
+  console.log(line);
+  recent.push(line);
+  if (recent.length > 5000) recent.shift();
+};
 
 export const log = {
   info: (message: string, data?: unknown) => write("info", message, data),

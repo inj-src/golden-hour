@@ -1,0 +1,21 @@
+/* Parts of our own pages that the design in styles.css does not cover. */
+.first-upper:not(td) { display: inline-block; }
+.first-upper::first-letter { text-transform: uppercase; }
+.row.end { justify-content: flex-end; }
+.notice-form { padding: 16px 0 20px; border-bottom: 1px solid var(--line); max-width: 640px; }
+.data { margin: 8px 0 0; padding: 12px; max-height: 280px; overflow: auto; background: var(--subtle); border-radius: var(--radius); font: 12px/18px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.judged { padding: 12px 0; border-bottom: 1px solid var(--line); display: grid; gap: 8px; }
+.judged:first-of-type { padding-top: 0; }
+.judged:last-child { border-bottom: 0; }
+.judged header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.judged li { display: grid; grid-template-columns: 32px 1fr; gap: 8px; }
+.judged .against { color: var(--bad); }
+.judged .for { color: var(--good); }
+
+.markdown { overflow-wrap: anywhere; }
+.markdown > * + * { margin-top: 12px; }
+.markdown h1, .markdown h2, .markdown h3 { font-size: 15px; line-height: 22px; font-weight: 600; margin-top: 22px; }
+.markdown ul { list-style: disc; padding-left: 20px; }
+.markdown ol { list-style: decimal; padding-left: 22px; }
+.markdown table { width: 100%; }

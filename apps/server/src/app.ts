@@ -11,6 +11,7 @@ import { log } from "./log.ts";
 import { admin } from "./web/admin.ts";
 import { auth, visitorOf } from "./web/auth.ts";
 import { bank } from "./web/bank.ts";
+import { portal } from "./web/portal.ts";
 
 export const app = new Hono();
 app.use(secureHeaders());
@@ -38,6 +39,7 @@ app.on(["GET", "POST"], "/api/auth/*", (c) => auth.handler(c.req.raw));
 app.get("/api/me", async (c) => c.json(await visitorOf(c)));
 app.route("/api/admin", admin);
 app.route("/api/bank", bank);
+app.route("/api/portal", portal);
 app.all("/api/*", (c) => c.json({ error: "NOT_FOUND" }, 404));
 
 // The built website. Unknown paths belong to its own router.
