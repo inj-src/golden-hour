@@ -350,8 +350,11 @@ async function closeWhenDone(ctx: CaseContext, reading: Reading | null, trail: T
   for (const f of held.filter((h) => h.kind === "TEMPORARY" || h.status === "UNDER_REVIEW")) {
     await doubt(ctx, `Freeze ${f.id} (${f.amount.toLocaleString("en-US")} Tk) is not permanent and will end, because the proof to confirm it did not arrive in time.`);
   }
-  const innocent = trail.nodes.filter((n) => n.assessment.verdict === "INNOCENT" && n.stolenHere >= WORTH_FREEZING);
   const tk = (n: number) => `${n.toLocaleString("en-US")} Tk`;
+  for (const a of pending.filter((p) => p.type === "REQUEST_FREEZE")) {
+    await doubt(ctx, `The bank never told us whether it froze ${tk(Number(a.request.amount))} on ${a.request.account_id}. We don't count it, but it may be frozen.`);
+  }
+  const innocent = trail.nodes.filter((n) => n.assessment.verdict === "INNOCENT" && n.stolenHere >= WORTH_FREEZING);
   await closeCase(ctx, reading, {
     outcome, documents: [...new Set(held.map((f) => f.basis))],
     summary: `${tk(frozen)} of ${tk(trail.total)} stolen money is frozen for good.`,

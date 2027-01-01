@@ -23,7 +23,8 @@ const LAST_MOMENT_SECONDS = 12;
 /** True while an answer that will come before the end can still change what we close with. Plans the next look itself. */
 export async function waitsForAnswer(ctx: CaseContext, actions: Action[]) {
   const lastMoment = addMinutes(ctx.run.endsAt!, -LAST_MOMENT_SECONDS / ctx.run.secondsPerMinute);
-  if (ctx.now >= lastMoment || !actions.some((a) => isPending(a) && a.readyAt && a.readyAt < lastMoment)) return false;
+  // A request that got no reply has no time of its own. It may have worked, and the banks can still tell us.
+  if (ctx.now >= lastMoment || !actions.some((a) => isPending(a) && (!a.readyAt || a.readyAt < lastMoment))) return false;
   await advanceSoon(ctx.run.id, ctx.case.id, realTimeOf(ctx.run, lastMoment));
   return true;
 }
