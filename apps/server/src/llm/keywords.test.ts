@@ -15,6 +15,7 @@ test("messages are sorted by their words in three languages", () => {
     ["amar 8,000 taka atke ache", "RELEASE_REQUEST"],
     ["আমার টাকা ফ্রিজ করা হয়েছে", "RELEASE_REQUEST"],
     ["আপনাদের অফিস কোথায়, কখন খোলা?", "GENERAL_QUESTION"],
+    ["আগামীকাল বৈঠক কখন?", "GENERAL_QUESTION"],
     ["What is my balance?", "ACCOUNT_QUESTION"],
     ["Shukrobar branch khola?", "GENERAL_QUESTION"],
     ["Thank you so much", "NOT_A_REQUEST"],
@@ -43,6 +44,9 @@ test("no sum is guessed from a phone number, an id or several sums", () => {
   assert.deepEqual(read("pin 1234 tk 5000").amounts, [5000]);
   assert.deepEqual(read("code 4521\ntaka gese").amounts, []);
   assert.deepEqual(read("I paid 35,000 tk last night. Is BDT 8000 missing?").amounts, []);
+  assert.deepEqual(read("11:30 টাকা চুরি হয়েছে").amounts, []);
+  assert.deepEqual(read("There are 10 lack of replies").amounts, []);
+  assert.deepEqual(read("My balance is 0 taka, 35,000 taka was stolen").amounts, [35_000]);
   assert.deepEqual(read("bkash taka 01712345678").amounts, []);
   assert.deepEqual(read("they promised 2 lakh and I paid 7 hajar").amounts, []);
 });

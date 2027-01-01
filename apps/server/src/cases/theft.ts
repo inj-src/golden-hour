@@ -17,8 +17,8 @@ import { followMoney, reachedFrom, type Trail, type TrailNode } from "./trace.ts
 
 const WATCH_MINUTES = 30;
 const LOOK_AGAIN_MINUTES = 3;
-/** How long we wait before we ask the LLM again to read a caller it could not read. */
-const READ_AGAIN_MS = 5000;
+/** How long we leave the LLM alone after it could not read a caller, so that an outage never holds up the freezes. */
+const READ_AGAIN_MS = 30_000;
 
 /**
  * One pass over a theft case. It reads the facts as they are now and does whatever is next, so it can run
@@ -86,6 +86,7 @@ async function readWhatIsNew(ctx: CaseContext, victim: Message): Promise<Reading
   const known = saidSoFar(ctx);
   const stillAnswering = ctx.actions.some((a) => a.type === "ASK_CALLER" && isPending(a));
   if (victim.reading && !victim.reading.byKeywords && (known === (ctx.state.statementsRead ?? 0) || stillAnswering)) return victim.reading;
+  if (victim.reading?.byKeywords && Date.now() - (ctx.state.readFailedAt ?? 0) < READ_AGAIN_MS) return victim.reading;
   try {
     const reading = await readMessage({ runId: ctx.run.id, city: ctx.city, message: victim, followUps: followUpsOf(ctx, victim), statements: ctx.statements, caseId: ctx.case.id, withinMs: timeToThink(ctx.run) });
     await remember(ctx, { statementsRead: known });
@@ -97,6 +98,7 @@ async function readWhatIsNew(ctx: CaseContext, victim: Message): Promise<Reading
     return reading;
   } catch (error) {
     log.error("could not read the caller", error, { case: ctx.case.cityCaseId });
+    await remember(ctx, { readFailedAt: Date.now() });
     return victim.reading;
   }
 }
