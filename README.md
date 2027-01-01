@@ -82,7 +82,7 @@ Somebody who doesn't own an account gets a fixed text, whatever we found. The LL
 | A bank refuses | We learn the limit or the channel from the refusal. If a document and the bank disagree, the bank is right |
 | A temporary freeze is about to end | We renew it while the proof is on its way |
 | A bank changes its rule during a case | The freezes under the old rule are checked against the new one, even in closed cases |
-| The LLM fails | We try twice, the second time with the backup key if there is one. Then the case continues on the records, or the job runs again. A closing message falls back to prepared text, so a case still closes before the run ends |
+| The LLM fails | We try twice, the second time with the backup key if there is one. If both fail, the message is sorted by its words. The case starts on the records and reads the caller again when the LLM answers, and a guessed payment is then checked or dropped. A closing message falls back to prepared text, so a case still closes before the run ends |
 | A decision was wrong | An officer corrects it and says why. Later cases use the correction and show it. It counts for two and a half points on the same account and one on an account that looks the same, so one correction can't decide a case alone |
 | The run is about to end | Every open case closes with what we know: only permanent freezes count as recovered money |
 
@@ -106,7 +106,7 @@ We use `gpt-6-luna` with a schema for every answer. Each call's tokens and cost 
 |---|---|
 | Linked cases | Two theft cases whose money reached the same suspicious account show each other under "Linked cases" |
 | Money map | The top of every theft case in the bank portal |
-| Officer corrections | "This is wrong" next to an account in a case. In a later case with a similar account, the reason appears among the findings |
+| Officer corrections | "Mark this as wrong" under an account in a case. In a later case with a similar account, the reason appears among the findings |
 | Private logs | Every log line passes through [log.ts](apps/server/src/log.ts), which removes phone numbers. Search the logs for `01` followed by nine digits |
 
 ## Run it
