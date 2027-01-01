@@ -92,7 +92,9 @@ async function dispatch(run: Run, event: CityEvent): Promise<void> {
     case "CALLER_UPDATE": {
       const [message] = await db.select().from(tables.messages)
         .where(and(eq(tables.messages.runId, run.id), eq(tables.messages.id, event.message_id)));
-      if (!message?.caseId) return log.info("update for a message without a case", { message: event.message_id });
+      // A message we answered without a case needs nothing more. Any other is still being read, so the queue tries again in a moment.
+      if (!message?.caseId && (message?.reply || run.status === "ENDED")) return log.info("update for a message without a case", { message: event.message_id });
+      if (!message?.caseId) throw new Error(`an update for a message we haven't sorted yet: ${event.message_id}`);
       await db.insert(tables.statements).values({
         runId: run.id, id: event.evidence_id, caseId: message.caseId, messageId: event.message_id, info: event.info,
         text: event.text, files: event.attachments, at: new Date(event.at),
