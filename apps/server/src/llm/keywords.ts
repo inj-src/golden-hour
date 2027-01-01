@@ -39,8 +39,8 @@ function intentOf(text: string, hasProof: boolean): Reading["intent"] {
 const BANGLA_ZERO = "০".charCodeAt(0);
 const westernDigits = (text: string) => text.replace(/[০-৯]/g, (digit) => String(digit.charCodeAt(0) - BANGLA_ZERO));
 
-/** The currency stands on either side. In "pin 1234 tk 5000" it belongs to the second number. */
-const SUM = /(?<![\w:/-])(?:(taka|tk|bdt|৳|টাকা)\.?[ \t]*)?(?<![\w:/-])(?!0\d)(\d[\d,]*(?:\.\d+)?)[ \t]*((?:hajar|hazar|thousand|lakh|lac)(?![a-z])|হাজার|লাখ|লক্ষ)?[ \t]*(?:(taka|tk|bdt|৳|টাকা)(?![ \t]*\d))?/gi;
+/** People write the currency on either side. Between two numbers it belongs to the first. A number after "pin" or "code" is no sum. */
+const SUM = /(?<![\w:/-])(?:(?<!\d[ \t]*)(taka|tk|bdt|৳|টাকা)\.?[ \t]*)?(?<![\w:/-])(?<!(?:\b(?:pin|otp|code)|পিন|ওটিপি|কোড)[ \t:]*)(?!0\d)(\d[\d,]*(?:\.\d+)?)[ \t]*((?:hajar|hazar|thousand|lakh|lac)(?![a-z])|হাজার|লাখ|লক্ষ)?[ \t]*(taka|tk|bdt|৳|টাকা)?/gi;
 
 /** The one sum a message names. Of several we can't say which is the lost one, so then we name none. */
 function amountsIn(text: string): number[] {

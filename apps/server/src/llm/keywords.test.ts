@@ -39,9 +39,14 @@ test("a sum is read in every way people write it", () => {
   for (const text of ["85,000 taka", "৮৫,০০০ টাকা", "85 hajar", "৮৫ হাজার টাকা", "0.85 lakh", "Tk 85,000", "BDT 85000", "৳85,000"]) assert.deepEqual(read(text).amounts, [85_000], text);
 });
 
+test("another number after the sum doesn't take its place", () => {
+  for (const [text, sum] of [["amar 20000 taka 2 bar kete niyeche", 20_000], ["amar 50000 taka 3 din age gese", 50_000], ["১০০০০ টাকা ১০ মিনিট আগে গেছে", 10_000],
+    ["5000 taka 12 tarikh e gese", 5000], ["85 hajar taka 11:30 e gese", 85_000]] as const) assert.deepEqual(read(text).amounts, [sum], text);
+});
+
 test("no sum is guessed from a phone number, an id or several sums", () => {
   assert.deepEqual(read("call 01712345678 about NB-5000 and TX-1234567").amounts, []);
-  assert.deepEqual(read("pin 1234 tk 5000").amounts, [5000]);
+  assert.deepEqual(read("pin 1234 tk 5000").amounts, []);
   assert.deepEqual(read("code 4521\ntaka gese").amounts, []);
   assert.deepEqual(read("I paid 35,000 tk last night. Is BDT 8000 missing?").amounts, []);
   assert.deepEqual(read("11:30 টাকা চুরি হয়েছে").amounts, []);
