@@ -22,6 +22,13 @@ const ONLY_WITH_OWNER: Record<Reading["language"], string> = {
   BANGLA: "ধন্যবাদ, আপনার বার্তা আমরা পেয়েছি। অ্যাকাউন্টের ব্যাপারে আমরা শুধু তার মালিকের সঙ্গেই কথা বলতে পারি। দয়া করে মালিককে যত তাড়াতাড়ি সম্ভব তাঁর নিজের ব্যাংকে যোগাযোগ করতে বলুন।",
 };
 
+/** Goes before prepared English text when the LLM can't write in the caller's language. It must be true for every outcome. */
+const PREPARED: Record<Reading["language"], string> = {
+  ENGLISH: "",
+  BANGLISH: "Apnar message amra peyechi ebong apnar case ta dekhechi. Folafol niche English-e deya holo. Bujhte oshubidha hole apnar bank-e jogajog korun.\n\n",
+  BANGLA: "আপনার বার্তা আমরা পেয়েছি এবং আপনার কেসটি দেখেছি। ফলাফল নিচে ইংরেজিতে দেওয়া হলো। বুঝতে অসুবিধা হলে আপনার ব্যাংকে যোগাযোগ করুন।\n\n",
+};
+
 /** A case left open when the run ends counts for nothing, so we stop writing in time to close it. */
 const TIME_TO_CLOSE_MS = 2500;
 
@@ -55,5 +62,5 @@ export async function explain(ctx: CaseContext, reading: Reading | null, closing
   } catch (error) {
     log.error("could not write explanations", error, { case: ctx.case.cityCaseId });
   }
-  return { caller: fixed ?? closing.fallback, bank: scrub(report) };
+  return { caller: fixed ?? PREPARED[language] + closing.fallback, bank: scrub(report) };
 }

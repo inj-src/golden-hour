@@ -154,13 +154,16 @@ async function handleUnknownPayment(ctx: CaseContext, victim: Message, reading: 
   if (!lastCall && saidSoFar(ctx) !== (ctx.state.statementsRead ?? 0)) return advanceSoon(ctx.run.id, ctx.case.id);
   const stated = (await Promise.all(claimedTransfers(victim, ctx.statements).map((ref) => findTransfer(ctx.city, ref)))).filter((t) => t !== null);
   const someoneElses = stated.length > 0;
+  const unread = !reading || reading.byKeywords === true;
+  if (unread) await doubt(ctx, "The LLM was not available, so nobody has properly read this message and its files. An officer should read them.");
   await doubt(ctx, someoneElses ? "The payment the caller names did not leave an account of theirs." : "No payment in the records matches what the caller describes.");
   await closeCase(ctx, reading, {
     outcome: "REJECTED",
     summary: someoneElses ? "The payment did not leave an account of the caller, so we can't act on their word alone." : "We found no payment that matches the report.",
     facts: ["We asked the caller for the transfer's id, the amount and time, and a proof of payment.", "No money was frozen."],
     mayDiscloseDetails: !someoneElses, hidden: stated.flatMap((t) => [t.to_account, t.from_account]), evidence: ctx.statements.map((s) => s.id),
-    fallback: "We received your report but could not find the payment you describe. Please send the transaction id or the SMS of the payment, and we will look again.",
+    fallback: unread ? "We received your report, but our system could not read all of it, so we have not frozen any money. Please contact your bank now with the transaction id or the SMS of the payment."
+      : "We received your report but could not find the payment you describe. Please send the transaction id or the SMS of the payment, and we will look again.",
   });
 }
 
