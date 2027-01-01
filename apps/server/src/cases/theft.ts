@@ -108,7 +108,8 @@ async function reportedTransfers(ctx: CaseContext, victim: Message, reading: Rea
   // A follow-up may name a payment from another account of the same customer.
   const accounts = [...new Set([...(ctx.case.victimAccount ? [ctx.case.victimAccount] : []), ...accountsToSearch(victim, reading, ctx.run.connectedBanks)])];
   const asked = ctx.actions.some((a) => a.type === "REQUEST_FREEZE");
-  const settled = ctx.state.guessed && !asked && reading && !reading.byKeywords ? [] : ctx.case.transferRefs;
+  const recheck = ctx.state.guessed === true && !asked && reading !== null && !reading.byKeywords;
+  const settled = recheck ? [] : ctx.case.transferRefs;
   const { transfers: all, how } = await resolveTransfers({
     city: ctx.city, accounts, stated: [...new Set([...settled, ...ctx.messages.flatMap((m) => claimedTransfers(m, ctx.statements))])], reading, now: ctx.now,
     connectedBanks: ctx.run.connectedBanks, confirmed: settled,
@@ -118,8 +119,14 @@ async function reportedTransfers(ctx: CaseContext, victim: Message, reading: Rea
   const isOurs = (t: Transfer) => (handled.get(t.ref)?.id ?? ctx.case.id) === ctx.case.id || (asked && ctx.case.transferRefs.includes(t.ref));
   const transfers = all.filter(isOurs);
   const refs = transfers.map((t) => t.ref);
+  const dropped = recheck && ctx.case.transferRefs.some((ref) => !refs.includes(ref));
+  if (dropped && !refs.length) {
+    await db.delete(tables.trail).where(eq(tables.trail.caseId, ctx.case.id));
+    await updateCase(ctx, { transferRefs: [], reportedAmount: null, victimAccount: null });
+    await remember(ctx, { guessed: false });
+  }
   const givenUp = all.some((t) => !isOurs(t) && ctx.case.transferRefs.includes(t.ref));
-  if (transfers.length && (givenUp || refs.some((ref) => !ctx.case.transferRefs.includes(ref)))) {
+  if (transfers.length && (givenUp || dropped || refs.some((ref) => !ctx.case.transferRefs.includes(ref)))) {
     const total = transfers.reduce((sum, t) => sum + t.amount, 0);
     await updateCase(ctx, { transferRefs: refs, reportedAmount: total, victimAccount: transfers[0]!.from_account, urgent: true });
     await ctx.step({

@@ -59,7 +59,7 @@ export async function sortMessage(runId: string, messageId: string) {
   if (intent === "THEFT_REPORT") {
     const { known, whole } = await matchingCase(run, message, reading);
     // Keywords can't tell a relative from the owner, so then only someone with the robbed account may join its case.
-    const mayJoin = reading?.aboutOwnAccount !== false && (!reading?.byKeywords || !known?.victimAccount || own.has(known.victimAccount));
+    const mayJoin = reading?.aboutOwnAccount !== false && (!reading?.byKeywords || (!!known?.victimAccount && own.has(known.victimAccount)));
     if (known && known.status === "OPEN" && mayJoin) {
       // In the case's own lane, so nobody can join while its closing message is being written for those already in it.
       return enqueue({ lane: `case:${known.id}`, kind: "join", runId, payload: { caseId: known.id, messageId } });
