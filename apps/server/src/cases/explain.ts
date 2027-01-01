@@ -4,7 +4,7 @@ import type { Reading } from "../llm/understand.ts";
 import { askLlm } from "../llm/gateway.ts";
 import { realTimeOf } from "../engine/clock.ts";
 import { log, scrub } from "../log.ts";
-import type { CaseContext } from "./context.ts";
+import { type CaseContext, peopleIn } from "./context.ts";
 
 const WRITE = `You write the closing texts of a bank fraud case. Use only the facts given. Invent nothing and promise nothing that is not in them.
 callerMessage: to the customer, in their own language and script (Bangla in Bangla letters, Banglish in Latin letters, or English). Warm, plain, at most 90 words. Say what was done, what was not, and what they should do next.
@@ -41,6 +41,7 @@ export async function explain(ctx: CaseContext, reading: Reading | null, closing
   try {
     const text = await askLlm({
       purpose: "write explanations", instructions: WRITE, runId: ctx.run.id, caseId: ctx.case.id, timeoutMs: 20_000,
+      people: peopleIn(ctx, closing.hidden.filter((secret) => !/\d/.test(secret))),
       withinMs: realTimeOf(ctx.run, ctx.run.endsAt!).getTime() - Date.now() - TIME_TO_CLOSE_MS,
       schema: z.object({ callerMessage: fixed ? z.null() : z.string(), bankReport: z.string() }),
       input: JSON.stringify({

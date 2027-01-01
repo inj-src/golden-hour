@@ -63,6 +63,14 @@ A theft often crosses two banks. The server decides, not the page.
 - **Nobody sees another bank's account numbers**, except the direct counterparts of their own accounts, which their own records already show.
 - Before approval and while suspended, a bank sees nothing. We still handle its customers' cases.
 
+### What the LLM provider may see
+
+Customers write private things. Before a call leaves our server, [mask.ts](apps/server/src/llm/mask.ts) replaces the caller's and account owners' names with marks and removes phone numbers, PINs and one-time codes. The names come back into the answer on our side. PDFs are read on our server with Tesseract, and the LLM gets the masked text. Only when a scan is too unclear does the picture itself go out, because a police report we can't read could cost a victim their money.
+
+We compared both ways on the 21 different messages of the practice problems. Masked and unmasked readings differed in 4, and two unmasked runs differed in 5, so the masking changed no more than chance does.
+
+Somebody who doesn't own an account gets a fixed text, whatever we found. The LLM knows the findings, so it doesn't write that message.
+
 ## When things go wrong
 
 | What happens | What we do |
@@ -74,7 +82,7 @@ A theft often crosses two banks. The server decides, not the page.
 | A bank refuses | We learn the limit or the channel from the refusal. If a document and the bank disagree, the bank is right |
 | A temporary freeze is about to end | We renew it while the proof is on its way |
 | A bank changes its rule during a case | The freezes under the old rule are checked against the new one, even in closed cases |
-| The LLM fails | We try twice, with a second key if there is one. Then the case continues on the records, or the job runs again. A closing message falls back to prepared text, so a case still closes before the run ends |
+| The LLM fails | We try twice, the second time with the backup key if there is one. Then the case continues on the records, or the job runs again. A closing message falls back to prepared text, so a case still closes before the run ends |
 | A decision was wrong | An officer corrects it and says why. Later cases use the correction and show it. It counts for two and a half points on the same account and one on an account that looks the same, so one correction can't decide a case alone |
 | The run is about to end | Every open case closes with what we know: only permanent freezes count as recovered money |
 
@@ -87,7 +95,7 @@ We use `gpt-6-luna` with a schema for every answer. Each call's tokens and cost 
 ## Limits
 
 - It runs as one process. A second copy would need a lock for each case in the database.
-- Customers' words and PDFs go to the LLM provider. Phone numbers are removed from logs and from stored steps.
+- Masking knows the names in the bank's records. A name of somebody else that a caller writes still reaches the LLM provider, and so does a file our OCR can't read well.
 - The weights are our judgement, tuned on the practice problems. With real cases they should be fitted to outcomes.
 - After six failures a job stops, and its case waits for its next event. The admin panel lists such jobs.
 - Each bank has one portal account.
@@ -103,7 +111,7 @@ We use `gpt-6-luna` with a schema for every answer. Each call's tokens and cost 
 
 ## Run it
 
-You need Node 24, pnpm, Postgres 15 or newer, and `pdftotext` (from poppler).
+You need Node 24, pnpm, Postgres 15 or newer, `pdftotext` and `pdftoppm` (from poppler), and `tesseract` with its `eng` and `ben` data.
 
 ```sh
 cp .env.example .env        # fill it in
@@ -121,7 +129,7 @@ docker build -t golden-hour .
 docker run --env-file .env -p 4000:4000 golden-hour
 ```
 
-To put it on a server with HTTPS, point a host name at the machine and open ports 80 and 443. [deploy/compose.yaml](deploy/compose.yaml) starts Postgres, the app and Caddy, which gets the certificate. `deploy/.env` holds the settings of `.env.example` plus `SITE` (the host name) and `POSTGRES_PASSWORD`; the compose file fills in `DATABASE_URL` and `PUBLIC_URL`.
+To put it on a server with HTTPS, point a host name at the machine and open ports 80 and 443. [deploy/compose.yaml](deploy/compose.yaml) starts Postgres, the app and Caddy, which gets the certificate. `deploy/.env` holds the settings of `.env.example` plus `SITE` (the host name) and `POSTGRES_PASSWORD`; the compose file fills in `DATABASE_URL` and `PUBLIC_URL`. LLM calls can go through a Codex login instead of an API key, see [compose.codex.yaml](deploy/compose.codex.yaml).
 
 ```sh
 cd deploy && docker compose up -d --build

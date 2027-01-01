@@ -12,7 +12,7 @@ import { act, asked, askFor, isPending, settleUnknown, waitingFor } from "./acti
 import { assess, movesMoneyOn, TONIGHT_MINUTES } from "./assess.ts";
 import { accountsToSearch, orNull, readMessage } from "./claims.ts";
 import { closeCase, isLastCall, waitsForAnswer } from "./close.ts";
-import { type CaseContext, concernBank, doubt, remember, reportStands, updateCase } from "./context.ts";
+import { type CaseContext, concernBank, doubt, peopleIn, remember, reportStands, updateCase } from "./context.ts";
 import { verifyCaller } from "./identity.ts";
 
 type Frozen = { account: Account; transfers: AccountTransfer[]; freeze: AccountFreeze; freezeId: string };
@@ -177,10 +177,11 @@ async function decide(ctx: CaseContext, item: Frozen, reading: Reading | null) {
   try {
     const opinion = await askLlm({
       purpose: "judge a release", instructions: JUDGE, effort: "medium", runId: ctx.run.id, caseId: ctx.case.id, withinMs: timeToThink(ctx.run),
+      people: peopleIn(ctx, [account.owner, sender?.owner]),
       schema: z.object({ claimsEarlierPayments: z.boolean(), storyFits: z.enum(["YES", "NO", "UNCLEAR"]), reason: z.string() }),
       input: JSON.stringify({
         bankConditions: policy.release.conditions,
-        customerSays: { first: ctx.messages[0]!.text, answers: ctx.statements.map((s) => ({ about: s.info, text: s.text })) },
+        customerSays: { first: ctx.messages[0]!.text, answers: ctx.statements.filter((s) => s.info !== "ONE_TIME_CODE").map((s) => ({ about: s.info, text: s.text })) },
         account: { type: account.type, opened: account.opened, monthly: account.monthly, simChanged: account.sim_changed },
         frozenPayment: payment, sender: sender && { type: sender.type, owner: sender.owner, opened: sender.opened },
         earlierPaymentsFromThisSender: earlier.map(({ at, amount, memo }) => ({ at, amount, memo })),
@@ -240,10 +241,15 @@ async function finishRelease(ctx: CaseContext, reading: Reading | null) {
     return refuse(ctx, reading, { reason: decisions.map(([, d]) => d.reason).join(" ") || "The records don't support a release.", facts: ["The freeze stays as it is."], evidence },
       "We checked your request, but the records do not yet support it, so the money stays frozen for now. Please bring papers that show where it came from to your bank.");
   }
+  // Two frozen sums can end differently, and nobody may be told to spend what is still frozen.
+  const stays = decisions.map(([id]) => id).filter((id) => !released.some((a) => a.request.freeze_id === id));
   await closeCase(ctx, reading, {
-    outcome: "RELEASED", summary: "The records support the customer's story, so the freeze was lifted.", facts: reasons,
-    mayDiscloseDetails: true, hidden: [], evidence,
-    fallback: "We checked your request and lifted the freeze. You can use the money now. Sorry for the trouble.",
+    outcome: "RELEASED", evidence, mayDiscloseDetails: true, hidden: [],
+    summary: stays.length ? `We lifted ${released.length} of ${decisions.length} freezes. ${stays.join(", ")} stays, so only part of the money can be used.`
+      : "The records support the customer's story, so the freeze was lifted.",
+    facts: [...reasons, ...stays.map((id) => `${id} is still frozen.`)],
+    fallback: stays.length ? "We checked your request. Part of your money is free to use now, and part of it stays frozen. Please check your balance, and ask your bank about the rest."
+      : "We checked your request and lifted the freeze. You can use the money now. Sorry for the trouble.",
   });
 }
 

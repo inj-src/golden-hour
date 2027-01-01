@@ -6,7 +6,7 @@ import { db, tables } from "../db.ts";
 import { timeToThink } from "../engine/clock.ts";
 import { askLlm } from "../llm/gateway.ts";
 import { type Assessment, verdictOf } from "./assess.ts";
-import { type CaseContext, reportStands } from "./context.ts";
+import { type CaseContext, peopleIn, reportStands } from "./context.ts";
 import type { TrailNode } from "./trace.ts";
 
 const ANOTHER_VICTIM = 2;
@@ -74,7 +74,7 @@ export async function secondLook(ctx: CaseContext, node: TrailNode, story: strin
   const { account, transfers, assessment, arrivals, stolenHere } = node;
   return askLlm({
     purpose: "second look at an account", instructions: SECOND_LOOK, effort: "medium", runId: ctx.run.id, caseId: ctx.case.id,
-    withinMs: timeToThink(ctx.run),
+    withinMs: timeToThink(ctx.run), people: peopleIn(ctx, [account.owner]),
     schema: z.object({
       change: z.number().min(-SECOND_LOOK_LIMIT).max(SECOND_LOOK_LIMIT),
       reason: z.string().describe("One plain sentence for a bank officer, naming the facts that decided it"),

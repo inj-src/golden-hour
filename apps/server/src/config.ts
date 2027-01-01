@@ -8,6 +8,10 @@ const env = z.object({
   OPENAI_API_KEY_FALLBACK: z.string().optional(),
   OPENAI_BASE_URL: z.string().url().optional(),
   LLM_MODEL: z.string().default("gpt-6-luna"),
+  /** Tesseract's names for the languages in callers' files. */
+  OCR_LANGUAGES: z.string().default("eng+ben"),
+  /** "off" sends callers' words and files to the LLM as they are, to compare the two. */
+  MASKING: z.enum(["on", "off"]).default("on"),
   AUTH_SECRET: z.string().min(32),
   PUBLIC_URL: z.string().url().default("http://localhost:4000"),
   PORT: z.coerce.number().default(4000),

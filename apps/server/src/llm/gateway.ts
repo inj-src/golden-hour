@@ -4,6 +4,7 @@ import type { z } from "zod";
 import { config } from "../config.ts";
 import { db, tables } from "../db.ts";
 import { log } from "../log.ts";
+import { masker, type People } from "./mask.ts";
 
 /** US dollars per million tokens. An estimate: change it here if the price list changes. */
 const PRICE = { input: 0.25, cached: 0.025, output: 2 };
@@ -14,23 +15,25 @@ const providers = [
   ...(config.OPENAI_API_KEY_FALLBACK ? [createOpenAI({ apiKey: config.OPENAI_API_KEY_FALLBACK })] : []),
 ];
 
+const MASKED = "People's names are replaced by marks such as [NAME_1]. Copy a mark exactly where you would write that name.";
+
 /** A call with less time than this is not worth starting. */
 const SHORTEST_CALL_MS = 1500;
 
 export type LlmFile = { name: string; data: Uint8Array };
 
-/**
- * The only door to the LLM. Everything that leaves our server passes here, so this is where masking
- * goes, and where every call's cost is recorded.
- */
+/** The only door to the LLM, so this is where people's details are masked and where every call's cost is recorded. */
 export async function askLlm<T>(call: {
   purpose: string; instructions: string; input: string; schema: z.ZodType<T>; files?: LlmFile[];
   effort?: "low" | "medium"; runId?: string; caseId?: string | null; messageId?: string; timeoutMs?: number;
+  /** Given when the input holds people's words: whose names to hide. Phone numbers and codes are hidden too. */
+  people?: People;
   /** The whole call, with its second try, may take no longer than this. */
   withinMs?: number;
 }): Promise<T> {
   let lastError: unknown = new Error("no time left to ask the LLM");
   const giveUpAt = Date.now() + (call.withinMs ?? Infinity);
+  const mask = call.people && config.MASKING === "on" ? masker(call.people) : null;
   for (let attempt = 0; attempt < Math.max(2, providers.length); attempt++) {
     const provider = providers[attempt % providers.length]!;
     const started = Date.now();
@@ -38,11 +41,11 @@ export async function askLlm<T>(call: {
     try {
       const { output, usage } = await generateText({
         model: provider(config.LLM_MODEL),
-        system: call.instructions,
+        system: mask ? `${call.instructions}\n${MASKED}` : call.instructions,
         messages: [{
           role: "user",
           content: [
-            { type: "text", text: call.input },
+            { type: "text", text: mask ? mask.hide(call.input) : call.input },
             ...(call.files ?? []).map((file) => ({
               type: "file" as const, data: file.data, mediaType: "application/pdf", filename: file.name,
             })),
@@ -54,7 +57,7 @@ export async function askLlm<T>(call: {
         maxRetries: 0,
       });
       await record(call, usage, Date.now() - started, true);
-      return output;
+      return mask ? mask.show(output) : output;
     } catch (error) {
       lastError = error;
       log.error("LLM call failed", error, { purpose: call.purpose, attempt });

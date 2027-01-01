@@ -74,6 +74,11 @@ export async function remember(ctx: CaseContext, change: Partial<CaseState>) {
 /** Who we talk to in a case with several callers: the one the money was stolen from, if they wrote. */
 export const speaker = (ctx: Pick<CaseContext, "messages">) => ctx.messages.find((m) => m.reading?.aboutOwnAccount) ?? ctx.messages[0]!;
 
+/** The names an LLM call about this case must not show. */
+export const peopleIn = (ctx: Pick<CaseContext, "messages">, owners: (string | undefined)[] = []) => ({
+  callers: [...new Set(ctx.messages.map((m) => m.customerName))], others: owners.filter((name) => name !== undefined),
+});
+
 /** Everything the callers have said so far: their answers, and messages after the first. */
 export const saidSoFar = (ctx: CaseContext) => ctx.statements.length + ctx.messages.length - 1;
 

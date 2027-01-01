@@ -4,7 +4,7 @@ import { minutesBetween, timeToThink } from "../engine/clock.ts";
 import { askLlm } from "../llm/gateway.ts";
 import { log } from "../log.ts";
 import { act, askFor, isPending, promised } from "./actions.ts";
-import { type CaseContext, remember } from "./context.ts";
+import { type CaseContext, peopleIn, remember } from "./context.ts";
 
 const SIM_TOO_FRESH_HOURS = 72;
 
@@ -50,6 +50,7 @@ export async function verifyCaller(
   else {
     const { knowledge, reason } = await askLlm({
       purpose: "check the caller's knowledge", instructions: ACTIVITY, runId: ctx.run.id, caseId: ctx.case.id, withinMs: timeToThink(ctx.run),
+      people: peopleIn(ctx, [account.owner]),
       schema: z.object({ knowledge: z.enum(["CORRECT", "VAGUE", "WRONG"]), reason: z.string() }),
       input: JSON.stringify({ callerSays: activity, records: transfers.slice(0, 40), monthly: account.monthly }),
     }).catch((error) => {

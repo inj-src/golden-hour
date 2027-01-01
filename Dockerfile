@@ -15,8 +15,8 @@ COPY apps/web apps/web
 RUN pnpm --filter @golden/web build
 
 FROM base
-# pdftotext, which reads the customers' documents
-RUN apk add --no-cache poppler-utils
+# pdftotext for the bank documents, tesseract for what customers send
+RUN apk add --no-cache poppler-utils tesseract-ocr tesseract-ocr-data-eng tesseract-ocr-data-ben
 RUN pnpm install --frozen-lockfile --prod --filter "@golden/server..."
 COPY packages packages
 COPY apps/server apps/server

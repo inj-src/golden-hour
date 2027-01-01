@@ -1,6 +1,8 @@
 import { CALLER_INFO } from "@golden/shared";
 import { z } from "zod";
+import { config } from "../config.ts";
 import { askLlm, type LlmFile } from "./gateway.ts";
+import { readPdfHere } from "./ocr.ts";
 
 const fileReading = z.object({
   name: z.string(),
@@ -39,23 +41,29 @@ ACCOUNT_QUESTION: asks about balances, transfers, owners or details of an accoun
 GENERAL_QUESTION: opening hours, fees, limits, how to do something.
 NOT_A_REQUEST: spam, advertising, greetings, nonsense.
 story is GOODS_OR_SERVICE_DISPUTE for a quarrel over goods, quality or late delivery. It is TRICKED_INTO_PAYING when the seller or caller was never real.
+Some files were turned into text by a scanner program, which can misread a letter.
 Use the caller's later answers too: they complete or correct the first message.
 In summaries, write "the caller", never "he" or "she".`;
 
 export type Answer = { info: (typeof CALLER_INFO)[number]; text: string; evidenceId: string };
 
 /** Turns a caller's words and files into claims that our code can check against the bank's records. */
-export const readCaller = (input: {
+export async function readCaller(input: {
   text: string; customerName: string; ownAccounts: string[]; answers: Answer[]; files: LlmFile[];
   runId: string; caseId?: string | null; messageId: string; withinMs?: number;
-}) => askLlm({
-  purpose: input.answers.length ? "read answers" : "read message",
-  instructions: READ, schema: readingSchema, files: input.files,
-  runId: input.runId, caseId: input.caseId, messageId: input.messageId, withinMs: input.withinMs,
-  input: [
-    `The caller is ${input.customerName}. Their own accounts: ${input.ownAccounts.join(", ") || "none at a connected bank"}.`,
-    `First message:\n<<<\n${input.text}\n>>>`,
-    ...input.answers.map((a) => `Answer to ${a.info}:\n<<<\n${a.text}\n>>>`),
-    input.files.length ? `Attached files: ${input.files.map((f) => f.name).join(", ")}` : "No files.",
-  ].join("\n\n"),
-});
+}) {
+  const files = await Promise.all(input.files.map(async (file) => ({ ...file, text: config.MASKING === "on" ? await readPdfHere(file.name, file.data) : null })));
+  return askLlm({
+    purpose: input.answers.length ? "read answers" : "read message",
+    // A file too unclear to read here goes to the LLM as a picture. Without it we could miss the proof that gets money back.
+    instructions: READ, schema: readingSchema, files: files.filter((file) => file.text === null), people: { callers: [input.customerName] },
+    runId: input.runId, caseId: input.caseId, messageId: input.messageId, withinMs: input.withinMs,
+    input: [
+      `The caller is ${input.customerName}. Their own accounts: ${input.ownAccounts.join(", ") || "none at a connected bank"}.`,
+      `First message:\n<<<\n${input.text}\n>>>`,
+      ...input.answers.map((a) => `Answer to ${a.info}:\n<<<\n${a.info === "ONE_TIME_CODE" ? "(a code, checked elsewhere)" : a.text}\n>>>`),
+      files.length ? `Attached files: ${files.map((f) => f.name).join(", ")}` : "No files.",
+      ...files.filter((f) => f.text !== null).map((f) => `Text of ${f.name}:\n<<<\n${f.text}\n>>>`),
+    ].join("\n\n"),
+  });
+}

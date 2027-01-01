@@ -60,7 +60,7 @@ export async function answerMessage(run: Run, city: City, message: Message, read
   const coming = [...announced(library, bank, today), ...announced(library, "CITY", today)].filter((d) => !isInternal(d));
   try {
     const { reply, sources } = await askLlm({
-      purpose: "answer a question", instructions: ANSWER, runId: run.id, messageId: message.id,
+      purpose: "answer a question", instructions: ANSWER, runId: run.id, messageId: message.id, people: { callers: [message.customerName] },
       schema: z.object({ reply: z.string(), sources: z.array(z.string()) }),
       input: [
         // Documents come first and never change, so the provider can cache them between questions.
