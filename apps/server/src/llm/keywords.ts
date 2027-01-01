@@ -16,6 +16,10 @@ export function readByKeywords(message: { text: string; attachments: unknown[]; 
 }
 
 const THEFT = /\b(stolen|stole|steal|theft|thief|fraud\w*|scam\w*|hack\w*|cheat\w*|unauthori[sz]ed|did ?n[o']t (make|send|do)|churi|chor|protaro\w*|protarona|thok\w*|dhoka|otp|pin)\b|চুরি|চোর|প্রতার|(?<![\u0980-\u09FF])ঠক|ধোঁকা|হ্যাক|ওটিপি|পিন/i;
+/** A sum in such a message may be the one that was promised, not the one that was paid. */
+const PROMISED = /\b(promised?|loans?|lottery|lotari|prizes?|reward|jackpot)\b|লোন|ঋণ|লটারি|পুরস্কার/i;
+const PAID = /\b(paid|gave|sent|diyech\w*|disi|dilam)\b|দিয়েছ|দিলাম/i;
+const MONEY = /\b(money|taka|tk|bdt|salary|beton|funds?|payment|balance|account|accounts|acc|card|wallet)\b|টাকা|৳|বেতন|অ্যাকাউন্ট|একাউন্ট|কার্ড|ওয়ালেট/i;
 /** Paying to get a loan or a prize out is a common fraud, not a request about frozen money. */
 const PAID_TO_RELEASE = /\b(paid|pay|sent|send)\b.{0,60}\bto (release|unfreeze|unblock)\b/i;
 const MONEY_LEFT = /\b(gese|geche|gechhe|gelo|gone|missing|lost|kete|nai|pathai\w*|pathiye\w*|sent|lottery)\b|গেছে|গেল|কেটে|নাই|নেই|পাঠ|উধাও/i;
@@ -27,9 +31,9 @@ const THANKS = /\b(thanks?|thank you|dhonn?obad|salam)\b|ধন্যবাদ/i
 
 function intentOf(text: string, hasProof: boolean): Reading["intent"] {
   if (THEFT.test(text) || PAID_TO_RELEASE.test(text)) return "THEFT_REPORT";
-  if (STUCK.test(text)) return "RELEASE_REQUEST";
+  if (STUCK.test(text) && MONEY.test(text) && !PROMISED.test(text)) return "RELEASE_REQUEST";
   // Whoever sends a file or names a payment or a sum wants it looked at.
-  if (hasProof || MONEY_LEFT.test(text) || amountsIn(text).length > 0) return "THEFT_REPORT";
+  if (hasProof || (PROMISED.test(text) && PAID.test(text)) || MONEY_LEFT.test(text) || amountsIn(text).length > 0) return "THEFT_REPORT";
   if (BALANCE.test(text)) return "ACCOUNT_QUESTION";
   if (SERVICE.test(text)) return "GENERAL_QUESTION";
   if (THANKS.test(text)) return "NOT_A_REQUEST";
@@ -44,6 +48,7 @@ const SUM = /(?<![\w:/-])(?:(?<!\d[ \t]*)(taka|tk|bdt|৳|টাকা)\.?[ \t]*
 
 /** The one sum a message names. Of several we can't say which is the lost one, so then we name none. */
 function amountsIn(text: string): number[] {
+  if (PROMISED.test(text)) return [];
   const sums = new Set<number>();
   for (const [, before, digits, unit, after] of text.matchAll(SUM)) {
     if (!unit && !before && !after) continue;

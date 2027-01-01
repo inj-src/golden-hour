@@ -16,6 +16,7 @@ test("messages are sorted by their words in three languages", () => {
     ["আমার টাকা ফ্রিজ করা হয়েছে", "RELEASE_REQUEST"],
     ["আপনাদের অফিস কোথায়, কখন খোলা?", "GENERAL_QUESTION"],
     ["আগামীকাল বৈঠক কখন?", "GENERAL_QUESTION"],
+    ["When can I apply for a loan?", "GENERAL_QUESTION"],
     ["What is my balance?", "ACCOUNT_QUESTION"],
     ["Shukrobar branch khola?", "GENERAL_QUESTION"],
     ["Thank you so much", "NOT_A_REQUEST"],
@@ -30,7 +31,9 @@ test("a possible theft is never taken for something harmless", () => {
   assert.equal(read("please see this, thanks", { transferRef: "TX-1" }).intent, "THEFT_REPORT");
   assert.equal(read("Someone took 35,000 tk from my account, when will I get it back?").intent, "THEFT_REPORT", "a sum outweighs a service word");
   for (const text of ["অচেনা নম্বরে ২০০০০ টাকা চলে গেছে, ওই অ্যাকাউন্ট ফ্রিজ করুন", "টাকা চলে গেছে, আটকে দিন", "20 hajar taka chole gese, taka ta atke din"]) assert.equal(read(text).intent, "THEFT_REPORT", text);
-  for (const text of ["I paid a fee to release the loan. The loan never arrived", "ফিরে এসে দেখি আমার টাকা উধাও", "Thanks. The payment is TX-1234"]) assert.equal(read(text).intent, "THEFT_REPORT", text);
+  for (const text of ["I paid a fee to release the loan. The loan never arrived", "ফিরে এসে দেখি আমার টাকা উধাও", "I paid 35,000 taka. They said it would release the loan", "Thanks. The payment is TX-1234"]) assert.equal(read(text).intent, "THEFT_REPORT", text);
+  assert.equal(read("The app is stuck on the login screen. When does the branch open?").intent, "GENERAL_QUESTION");
+  assert.deepEqual(read("I paid a fee for a promised 35,000 taka loan").amounts, [], "nobody lost the promised sum");
   assert.notEqual(read("When is the next mobile app release?").intent, "RELEASE_REQUEST");
   assert.equal(read("asdf").intent, "THEFT_REPORT", "we can't place it");
 });
