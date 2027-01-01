@@ -52,7 +52,7 @@ A pass reads the facts as they are now and does whatever is next. It keeps nothi
 
 ### How we follow money
 
-When an account sends money on, we assume the stolen part leaves first, so we never claim more stolen money is left than we can show. Money that leaves after our freeze is other money, because the freeze holds the stolen part. When two victims' money meets in one account and part of it moves on, the earlier case follows that part and the later case freezes what stayed, so no Taka is counted twice. A case never freezes more in total than was stolen in it. We never follow money past an account that looks ordinary: what a shop pays its supplier is the shop's own money.
+When an account sends money on, we assume the stolen part leaves first, so we never claim more stolen money is left than we can show. Money that leaves after our freeze is other money, because the freeze holds the stolen part. When two victims' money meets in one account and part of it moves on, one case follows that part and the other freezes what stayed, so no Taka is counted twice. The case that asked a bank for a freeze first has the first claim, and before that the one that opened first. A case never asks for more in total than was stolen in it. If money moved while two banks were deciding and both said yes, an officer is told, because nothing shows which Taka are the stolen ones. We never follow money past an account that looks ordinary: what a shop pays its supplier is the shop's own money.
 
 ### What each bank may see
 
@@ -121,6 +121,14 @@ docker build -t golden-hour .
 docker run --env-file .env -p 4000:4000 golden-hour
 ```
 
+To put it on a server with HTTPS, point a host name at the machine and open ports 80 and 443. [deploy/compose.yaml](deploy/compose.yaml) starts Postgres, the app and Caddy, which gets the certificate. `deploy/.env` holds the settings of `.env.example` plus `SITE` (the host name) and `POSTGRES_PASSWORD`; the compose file fills in `DATABASE_URL` and `PUBLIC_URL`.
+
+```sh
+cd deploy && docker compose up -d --build
+docker compose stop          # stop, keeping the data
+docker compose up -d         # start again; open runs continue where they were
+```
+
 Checks:
 
 ```sh
@@ -139,4 +147,5 @@ cd apps/server && npx -y tla@latest -deadlock verify/over-freeze.tla.ts   # or a
 | [apps/server/src/llm](apps/server/src/llm) | The only door to the LLM, and its costs |
 | [apps/server/src/web](apps/server/src/web) | Sign-in, the two panels' APIs, and what each bank may see |
 | [apps/web](apps/web) | The website |
+| [deploy](deploy) | Running it on one server with HTTPS |
 | [packages/db](packages/db) | The database tables and migrations |

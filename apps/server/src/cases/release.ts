@@ -1,18 +1,18 @@
-import { and, eq, isNull, notInArray, or } from "@golden/db";
+import { and, eq } from "@golden/db";
 import type { BankId } from "@golden/shared";
 import { z } from "zod";
 import type { Account, AccountFreeze, AccountTransfer } from "../city/types.ts";
 import { db, tables } from "../db.ts";
-import { addMinutes, timeToThink } from "../engine/clock.ts";
+import { addMinutes, minutesBetween, timeToThink } from "../engine/clock.ts";
 import type { Reading } from "../llm/understand.ts";
 import { askLlm } from "../llm/gateway.ts";
 import { log } from "../log.ts";
 import { policyFor } from "../rules/library.ts";
 import { act, asked, askFor, isPending, settleUnknown, waitingFor } from "./actions.ts";
-import { assess, movesMoneyOn } from "./assess.ts";
-import { orNull, readMessage } from "./claims.ts";
+import { assess, movesMoneyOn, TONIGHT_MINUTES } from "./assess.ts";
+import { accountsToSearch, orNull, readMessage } from "./claims.ts";
 import { closeCase, isLastCall, waitsForAnswer } from "./close.ts";
-import { type CaseContext, concernBank, doubt, remember, updateCase } from "./context.ts";
+import { type CaseContext, concernBank, doubt, remember, reportStands, updateCase } from "./context.ts";
 import { verifyCaller } from "./identity.ts";
 
 type Frozen = { account: Account; transfers: AccountTransfer[]; freeze: AccountFreeze; freezeId: string };
@@ -25,19 +25,30 @@ export async function advanceRelease(ctx: CaseContext) {
   const message = ctx.messages[0]!;
   const reading = message.reading;
 
-  const frozen = await frozenMoney(ctx, [...new Set([...message.customerAccounts, ...(reading?.accounts ?? [])])], reading);
+  if (reading?.aboutOwnAccount === false && !reading.accounts.length) {
+    return refuse(ctx, reading, { reason: "The caller asks about someone else's money and names no account.", facts: [], stranger: true });
+  }
+  const all = await frozenMoney(ctx, accountsToSearch(message, reading, ctx.run.connectedBanks));
+  const named = meantBy(all, reading, ctx.state.releaseOf);
+  // An amount that matches nothing may still be corrected by their answers.
+  const frozen = named.length || ctx.state.releaseOf ? named : all;
   const releasing = ctx.actions.filter((a) => a.type === "RELEASE_FREEZE");
   if (releasing.some(isPending) && (!lastCall || (await waitsForAnswer(ctx, releasing)))) return;
+  // An owner may well name the account that paid them. Only a caller who asks for someone else asks about that account.
+  const strangers = reading?.aboutOwnAccount === false ? reading.accounts.filter((id) => !message.customerAccounts.includes(id)) : [];
   if (!frozen.length && !releasing.length) {
-    return refuse(ctx, reading, "We found no frozen money on this account.", [], "We checked and found no frozen money on your account. If a payment is missing, please send us its transaction id.");
+    const reason = "We found no frozen money on this account.";
+    // Even "nothing is frozen there" says something about an account that isn't theirs.
+    if (strangers.length) return refuse(ctx, reading, { reason, facts: [], evidence: strangers, stranger: true, hidden: strangers });
+    return refuse(ctx, reading, { reason, facts: ["No frozen money was found on the account."] }, "We checked and found no frozen money on your account. If a payment is missing, please send us its transaction id.");
   }
 
   for (const { account, transfers } of frozen) {
     const identity = await verifyCaller(ctx, account, transfers);
     if (identity.result === "WAIT" && !lastCall) return;
     if (identity.result !== "YES") {
-      return refuse(ctx, reading, `The caller may not decide about this account. ${identity.result === "NO" ? identity.why : ""}`, [account.account_id],
-        "We received your request. We can only discuss an account with its owner. Please ask the owner to contact their bank.");
+      const reason = `The caller may not decide about this account. ${identity.result === "NO" ? identity.why : "The identity check did not finish in time."}`;
+      return refuse(ctx, reading, { reason, facts: [], evidence: [account.account_id], stranger: true, hidden: [account.account_id, account.owner ?? ""] });
     }
   }
 
@@ -48,7 +59,18 @@ export async function advanceRelease(ctx: CaseContext) {
   if (!lastCall && (waitingFor(ctx, ["SOURCE_OF_MONEY", "TRANSACTION_ID", "RECENT_ACTIVITY"]) || stillComing)) return;
 
   const answered = await readAgain(ctx);
-  for (const item of frozen) {
+  // Their answers can correct the amount, so this starts from everything that is frozen.
+  const meant = meantBy(all, answered, ctx.state.releaseOf);
+  if (!ctx.state.releaseOf) {
+    if (!meant.length) {
+      return refuse(ctx, reading, { reason: "Several payments are frozen, and the amount the customer names matches none of them.", facts: ["The freeze stays as it is."], evidence: all.map((f) => f.freezeId) },
+        "We checked your request, but we could not tell which frozen payment you mean, so the money stays frozen for now. Please write again with the exact amount, or visit your bank.");
+    }
+    await remember(ctx, { releaseOf: meant.map((f) => f.freezeId) });
+    // A freeze they name only now needs the same identity check, in a fresh pass.
+    if (meant.some((m) => !frozen.includes(m))) return advanceRelease(ctx);
+  }
+  for (const item of meant) {
     await updateCase(ctx, { victimAccount: item.account.account_id, reportedAmount: item.freeze.amount });
     const decision = ctx.state.releases?.[item.freezeId] ?? (await decide(ctx, item, answered));
     if (decision.release && !releasing.some((a) => a.request.freeze_id === item.freezeId)) {
@@ -66,8 +88,8 @@ export async function advanceRelease(ctx: CaseContext) {
   await finishRelease(ctx, answered);
 }
 
-async function frozenMoney(ctx: CaseContext, accounts: string[], reading: Reading | null): Promise<Frozen[]> {
-  const all = (await Promise.all(accounts.map(async (id) => {
+async function frozenMoney(ctx: CaseContext, accounts: string[]): Promise<Frozen[]> {
+  return (await Promise.all(accounts.map(async (id) => {
     const account = await orNull(ctx.city.account(id));
     const active = (account?.freezes ?? account?.own_freezes ?? []).filter((f) => f.status !== "LAPSED" && f.status !== "RELEASED");
     if (!account || !active.length) return [];
@@ -75,8 +97,18 @@ async function frozenMoney(ctx: CaseContext, accounts: string[], reading: Readin
     await concernBank(ctx.case.id, account.bank, "HOLDER");
     return active.map((freeze) => ({ account, transfers, freeze, freezeId: String(freeze.freeze_id ?? freeze.id) }));
   }))).flat();
-  const named = all.filter((f) => reading?.amounts.includes(f.freeze.amount));
-  return named.length ? named : all;
+}
+
+/**
+ * The freezes a caller means: the ones settled on before, else those of an amount they name. All of them, if they name no
+ * amount or the sum, or if there is only one. None, if what they name fits no freeze.
+ */
+export function meantBy<T extends { freezeId: string; freeze: { amount: number } }>(all: T[], reading: Pick<Reading, "amounts"> | null, settled?: string[]) {
+  if (settled) return all.filter((f) => settled.includes(f.freezeId));
+  const amounts = reading?.amounts ?? [];
+  const named = all.filter((f) => amounts.includes(f.freeze.amount));
+  if (named.length) return named;
+  return all.length < 2 || !amounts.length || amounts.includes(all.reduce((sum, f) => sum + f.freeze.amount, 0)) ? all : [];
 }
 
 async function readAgain(ctx: CaseContext) {
@@ -102,8 +134,10 @@ export function frozenPayment(incoming: AccountTransfer[], amount: number, state
   if (traced) return { payment: traced, unclear: false };
   const same = latestFirst.filter((t) => t.amount === amount);
   const payment = same[0] ?? latestFirst.find((t) => stated.has(t.ref) && t.amount > amount) ?? null;
-  // Part of a larger payment can be frozen. We take the customer's word for which one only if nobody else paid that much.
-  const candidates = same.length ? same.filter((t) => stated.has(t.ref)) : latestFirst.filter((t) => t.amount > amount);
+  // Part of a larger payment can be frozen. We take the customer's word for which one only if nobody else paid that much
+  // around then or since. What came long before the payment they name is not what a bank freezes now.
+  const candidates = same.length ? same.filter((t) => stated.has(t.ref))
+    : latestFirst.filter((t) => t.amount > amount && payment && minutesBetween(t.at, payment.at) <= TONIGHT_MINUTES);
   return { payment, unclear: payment !== null && candidates.some((t) => t.other !== payment.other) };
 }
 
@@ -131,11 +165,7 @@ async function decide(ctx: CaseContext, item: Frozen, reading: Reading | null) {
     usual: policy.usualActivity.find((u) => u.accountType.toUpperCase() === account.type),
   });
   const reported = payment && (await db.select().from(tables.trail).innerJoin(tables.cases, eq(tables.cases.id, tables.trail.caseId))
-    .where(and(
-      eq(tables.cases.runId, ctx.run.id), eq(tables.trail.ref, payment.ref),
-      // A report we turned down doesn't make a payment stolen.
-      or(isNull(tables.cases.outcome), notInArray(tables.cases.outcome, ["REJECTED", "RELEASED"])),
-    ))).length > 0;
+    .where(and(eq(tables.cases.runId, ctx.run.id), eq(tables.trail.ref, payment.ref), reportStands))).length > 0;
   await ctx.step({
     kind: "LOOKUP", bank: account.bank, title: payment ? `The frozen payment is ${payment.ref}` : "No payment in the records matches the frozen amount",
     detail: payment ? `${payment.amount.toLocaleString("en-US")} Tk. The same sender paid this account ${earlier.length} times before, in ${months.size} different months.` : undefined,
@@ -207,7 +237,7 @@ async function finishRelease(ctx: CaseContext, reading: Reading | null) {
     });
   }
   if (!released.length) {
-    return refuse(ctx, reading, decisions.map(([, d]) => d.reason).join(" ") || "The records don't support a release.", evidence,
+    return refuse(ctx, reading, { reason: decisions.map(([, d]) => d.reason).join(" ") || "The records don't support a release.", facts: ["The freeze stays as it is."], evidence },
       "We checked your request, but the records do not yet support it, so the money stays frozen for now. Please bring papers that show where it came from to your bank.");
   }
   await closeCase(ctx, reading, {
@@ -217,10 +247,12 @@ async function finishRelease(ctx: CaseContext, reading: Reading | null) {
   });
 }
 
-async function refuse(ctx: CaseContext, reading: Reading | null, reason: string, evidence: string[], fallback: string) {
-  const own = ctx.messages[0]!.customerAccounts.includes(ctx.case.victimAccount ?? ctx.messages[0]!.customerAccounts[0] ?? "");
+/** `stranger` is a caller who didn't pass the identity check. They may not even learn that there is a freeze (City Notice 2). */
+async function refuse(
+  ctx: CaseContext, reading: Reading | null, why: { reason: string; facts: string[]; evidence?: string[]; stranger?: boolean; hidden?: string[] }, fallback = "",
+) {
   await closeCase(ctx, reading, {
-    outcome: "RELEASE_REFUSED", summary: reason, facts: ["The freeze stays as it is."], mayDiscloseDetails: own, hidden: [],
-    evidence: evidence.length ? evidence : [ctx.messages[0]!.id], fallback,
+    outcome: "RELEASE_REFUSED", summary: why.reason, facts: why.facts, mayDiscloseDetails: !why.stranger, hidden: why.hidden ?? [],
+    evidence: why.evidence?.length ? why.evidence : [ctx.messages[0]!.id], fallback,
   });
 }

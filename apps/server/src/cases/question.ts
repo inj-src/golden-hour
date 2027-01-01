@@ -24,9 +24,8 @@ export async function advanceQuestion(ctx: CaseContext) {
     outcome: "REJECTED", documents: ["CN-02"],
     summary: allowed ? "The caller passed the full check, so we answered the question. There was no theft to act on."
       : `We shared nothing about the account. ${identity.result === "NO" ? identity.why : "The identity check did not finish in time."}`,
-    facts, mayDiscloseDetails: allowed, hidden: allowed ? [] : [account?.owner ?? "", String(account?.balance ?? "")],
+    facts, mayDiscloseDetails: allowed, hidden: [],
     evidence: [message.id, ...ctx.statements.map((s) => s.id)],
-    fallback: allowed ? facts.join(" ")
-      : "We received your report. We can't share anything about an account with someone who doesn't own it. If its owner sees a payment they didn't make, please ask them to contact their bank now.",
+    fallback: facts.join(" "),
   });
 }

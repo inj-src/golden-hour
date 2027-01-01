@@ -26,11 +26,17 @@ async function runOf(event: CityEvent): Promise<Run> {
     .orderBy(desc(runs.createdAt)).limit(1);
   if (latest) {
     const [held] = await db.select().from(events).where(and(eq(events.runId, latest.id), eq(events.n, event.n)));
-    const same = !held || (held.kind === event.kind && fingerprint(held.payload as CityEvent) === fingerprint(event));
-    if (same && !(latest.status === "ENDED" && !held)) return latest;
+    const [{ last } = { last: 0 }] = await db.select({ last: sql<number>`coalesce(max(${events.n}), 0)` }).from(events).where(eq(events.runId, latest.id));
+    if (belongs(event, { ended: latest.status === "ENDED", held: held && (held.payload as CityEvent), last })) return latest;
   }
   const [created] = await db.insert(runs).values({ cityUrl: config.CITY_URL, cityRunId: event.run_id }).returning();
   return created!;
+}
+
+/** An ended run still takes an event that was late, one with a number below its last. A new run starts at 1. */
+export function belongs(event: CityEvent, run: { ended: boolean; held?: CityEvent; last: number }) {
+  if (run.held) return run.held.kind === event.kind && fingerprint(run.held) === fingerprint(event);
+  return !run.ended || (event.n > 1 && event.n < run.last);
 }
 
 /** Sets our clock by the city's. The start can reach us late, when we were down or the first try failed. */

@@ -86,7 +86,9 @@ export async function resolveTransfers(input: {
 
   let refs: string[] = [];
   let how = "";
-  if (!stated.length && exact.length === 1) {
+  // Several payments that fit together say more than one of them that fits alone.
+  const several = payments > 1 && (addsUp || countFits);
+  if (!stated.length && exact.length === 1 && !several) {
     refs = [exact[0]!.ref];
     how = "The only payment of about that amount tonight to someone new";
   } else if (addsUp || countFits) {
@@ -114,7 +116,7 @@ async function paymentsToStrangers(city: City, account: string, now: Date) {
 }
 
 /** What the same customer wrote after their first message in this case. */
-export const followUpsOf = (ctx: CaseContext, first: Message) => ctx.messages.filter((m) => m.id !== first.id && m.customerId === first.customerId);
+export const followUpsOf = (ctx: Pick<CaseContext, "messages">, first: Message) => ctx.messages.filter((m) => m.id !== first.id && m.customerId === first.customerId);
 
 /** Reads (or reads again) what a caller said, with every answer and file so far. */
 export async function readMessage(
@@ -144,15 +146,14 @@ export function reportMatches(report: { transferRefs: string[]; amounts: number[
   return named.length > 0 && (report.amounts.includes(total) || named.every((t) => report.amounts.includes(t.amount)));
 }
 
-/** A police report counts only if it is about this theft, and only for the money it names: City and bank rules want both to match our records. */
-export function policeReport(ctx: CaseContext, transfers: Transfer[]): { file: CityFile; covers: string[] } | null {
-  for (const message of ctx.messages) {
-    const report = message.reading?.files.find((f) => f.kind === "POLICE_REPORT" && reportMatches(f, transfers));
-    if (!report) continue;
+/** Police reports count only if they are about this theft, each only for the money it names: City and bank rules want both to match our records. */
+export function policeReports(ctx: Pick<CaseContext, "messages" | "statements">, transfers: Transfer[]): { file: CityFile; covers: string[] }[] {
+  return ctx.messages.flatMap((message) => {
     const files = [message, ...followUpsOf(ctx, message)].flatMap((m) => m.attachments)
       .concat(ctx.statements.filter((s) => s.messageId === message.id).flatMap((s) => s.files));
-    const file = files.find((f) => f.name === report.name);
-    if (file) return { file, covers: transfers.filter((t) => report.transferRefs.includes(t.ref)).map((t) => t.ref) };
-  }
-  return null;
+    return (message.reading?.files ?? []).filter((f) => f.kind === "POLICE_REPORT" && reportMatches(f, transfers)).flatMap((report) => {
+      const file = files.find((f) => f.name === report.name);
+      return file ? [{ file, covers: transfers.filter((t) => report.transferRefs.includes(t.ref)).map((t) => t.ref) }] : [];
+    });
+  });
 }

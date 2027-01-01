@@ -1,7 +1,8 @@
 import { type City, CityError } from "../city/client.ts";
 import type { Account, AccountTransfer, Transfer } from "../city/types.ts";
 import type { Policy } from "../rules/policy.ts";
-import { type Assessment, assess } from "./assess.ts";
+import { type Assessment, assess, LARGE_PAYMENT, TONIGHT_MINUTES } from "./assess.ts";
+import { minutesBetween } from "../engine/clock.ts";
 
 export type Movement = {
   ref: string; at: string; amount: number; stolen: number;
@@ -78,7 +79,8 @@ export async function followMoney(input: {
     }
     if (nodes.size >= MAX_ACCOUNTS) continue;
 
-    const [account, transfers] = await Promise.all([city.account(move.toAccount), city.accountTransfers(move.toAccount)]);
+    const [account, listed] = await Promise.all([city.account(move.toAccount), city.accountTransfers(move.toAccount)]);
+    const transfers = await Promise.all(listed.map((t) => withSender(city, t, now)));
     if (account.phone) phones.set(account.account_id, account.phone);
     const policy = await input.policyOf(account.bank);
     const assessment = assess({
@@ -120,13 +122,24 @@ export function reachedFrom(trail: Pick<Trail, "movements">, refs: string[]) {
 }
 
 /** The transfer's own record names both sides, even when the account's list hides them. */
-async function revealed(city: City, move: Movement): Promise<Movement> {
+async function bothSides(city: City, ref: string): Promise<Transfer | null> {
   try {
-    const transfer = await city.transfer(move.ref);
-    return { ...move, toAccount: transfer.to_account, toBank: transfer.to_bank };
+    return await city.transfer(ref);
   } catch (error) {
     // A bank that is down is no dead end: the pass fails and runs again.
     if (!(error instanceof CityError && (error.status === 403 || error.status === 404))) throw error;
-    return { ...move, toAccount: "CASH", toBank: "UNKNOWN" };
+    return null;
   }
+}
+
+async function revealed(city: City, move: Movement): Promise<Movement> {
+  const transfer = await bothSides(city, move.ref);
+  return transfer ? { ...move, toAccount: transfer.to_account, toBank: transfer.to_bank } : { ...move, toAccount: "CASH", toBank: "UNKNOWN" };
+}
+
+/** Names who paid, where a bank that isn't connected hides it and it matters: large payments of tonight. */
+async function withSender(city: City, t: AccountTransfer, now: Date): Promise<AccountTransfer> {
+  if (t.dir !== "IN" || t.other || t.other_bank === "CASH" || t.amount < LARGE_PAYMENT || minutesBetween(t.at, now) > TONIGHT_MINUTES) return t;
+  const transfer = await bothSides(city, t.ref);
+  return transfer ? { ...t, other: transfer.from_account } : t;
 }

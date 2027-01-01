@@ -2,7 +2,7 @@ import { and, asc, eq } from "@golden/db";
 import type { BankId } from "@golden/shared";
 import { cityFor, CityError } from "../city/client.ts";
 import { db, tables } from "../db.ts";
-import { cityNow } from "../engine/clock.ts";
+import { cityNow, timeToThink } from "../engine/clock.ts";
 import { enqueue } from "../engine/queue.ts";
 import { getRun, type Run } from "../engine/runs.ts";
 import { recordStep } from "../engine/steps.ts";
@@ -10,7 +10,7 @@ import type { Reading } from "../llm/understand.ts";
 import { log } from "../log.ts";
 import { answerMessage } from "./answers.ts";
 import { accountsToSearch, claimedTransfers, readMessage, resolveTransfers } from "./claims.ts";
-import { type Case, type CaseState, advanceSoon, caseCovering, concernBank, type Message } from "./context.ts";
+import { type Case, type CaseState, advanceSoon, concernBank, handledBy, type Message, reportStands } from "./context.ts";
 
 const messageKey = (runId: string, id: string) => and(eq(tables.messages.runId, runId), eq(tables.messages.id, id));
 
@@ -27,11 +27,11 @@ export async function readNewMessage(runId: string, messageId: string, attempt =
   const run = await getRun(runId);
   const message = await getMessage(runId, messageId);
   try {
-    if (!message.reading) await readMessage({ runId, city: cityFor(run.cityRunId), message, statements: [] });
+    if (!message.reading) await readMessage({ runId, city: cityFor(run.cityRunId), message, statements: [], withinMs: timeToThink(run) });
   } catch (error) {
     // A theft can't wait for the LLM. With a transfer's id we can already start from the records, and without one
     // we try a few times and then treat it as a theft report, so that nobody is left without an answer.
-    if (!message.transferRef && attempt < TRIES_TO_READ) throw error;
+    if (!message.transferRef && attempt < TRIES_TO_READ && timeToThink(run) > 0) throw error;
     log.error("starting a case without the LLM", error, { message: messageId });
   }
   await enqueue({ lane: `intake:${runId}`, kind: "sort", runId, payload: { messageId } });
@@ -52,14 +52,14 @@ export async function sortMessage(runId: string, messageId: string) {
   const aboutOthers = reading !== null && (!reading.aboutOwnAccount || reading.accounts.some((id) => !own.has(id)));
 
   if (intent === "THEFT_REPORT") {
-    const known = await matchingCase(run, message, reading);
+    const { known, whole } = await matchingCase(run, message, reading);
     if (known && known.status === "OPEN" && reading?.aboutOwnAccount !== false) {
       // In the case's own lane, so nobody can join while its closing message is being written for those already in it.
       return enqueue({ lane: `case:${known.id}`, kind: "join", runId, payload: { caseId: known.id, messageId } });
     }
     // Someone else's report of a theft we already handle gets its own short answer, so that nothing
     // about the owner's case can reach them (City Notice 2).
-    return advanceSoon(runId, await openCase(run, message, "THEFT", reading, known ? { duplicateOf: known.id } : {}));
+    return advanceSoon(runId, await openCase(run, message, "THEFT", reading, known && whole ? { duplicateOf: known.id } : {}));
   }
   if (intent === "RELEASE_REQUEST") return advanceSoon(runId, await openCase(run, message, "RELEASE", reading));
   if (intent === "ACCOUNT_QUESTION" && aboutOthers) return advanceSoon(runId, await openCase(run, message, "QUESTION", reading));
@@ -86,28 +86,35 @@ export async function answerWithoutCase(runId: string, messageId: string) {
   });
 }
 
-/** A case about the same theft: the same transfer, or the same victim and amount. */
-async function matchingCase(run: Run, message: Message, reading: Reading | null): Promise<Case | undefined> {
+/**
+ * A case about the same theft: the same transfer, or the same victim and amount. `whole` is false when the message
+ * also names stolen transfers that no case handles yet.
+ */
+async function matchingCase(run: Run, message: Message, reading: Reading | null): Promise<{ known?: Case; whole: boolean }> {
   const { transfers } = await resolveTransfers({
     city: cityFor(run.cityRunId), accounts: accountsToSearch(message, reading, run.connectedBanks), stated: claimedTransfers(message, []), reading, now: cityNow(run),
     connectedBanks: run.connectedBanks, forSomeoneElse: reading?.aboutOwnAccount === false,
   });
-  const covering = await caseCovering(run.id, transfers.map((t) => t.ref));
-  if (covering || transfers.length) return covering;
+  const handled = await handledBy(run.id, transfers.map((t) => t.ref));
+  const covering = [...handled.values()];
+  if (transfers.length) return { known: covering.find((c) => c.status === "OPEN") ?? covering[0], whole: handled.size === transfers.length };
 
   const candidates = await db.select({ found: tables.cases, victim: tables.messages }).from(tables.cases)
     .innerJoin(tables.messages, eq(tables.messages.caseId, tables.cases.id))
-    .where(and(eq(tables.cases.runId, run.id), eq(tables.cases.kind, "THEFT"))).orderBy(asc(tables.cases.createdAt));
+    .where(and(eq(tables.cases.runId, run.id), eq(tables.cases.kind, "THEFT"), reportStands)).orderBy(asc(tables.cases.createdAt));
   const sameAmount = (found: Case, victim: Message) => {
     const known = [found.reportedAmount, ...(victim.reading?.amounts ?? [])].filter((a) => a !== null);
     return !reading?.amounts.length || !known.length || reading.amounts.some((a) => known.includes(a));
   };
-  return candidates.find(({ found, victim: row }) => {
+  const same = candidates.find(({ found, victim: row }) => {
     const victim = row as Message;
     const sameVictim = victim.customerId === message.customerId || sameName(reading?.otherPerson, victim.customerName) ||
       (reading?.accounts ?? []).some((id) => victim.customerAccounts.includes(id));
     return sameVictim && sameAmount(found, victim);
-  })?.found;
+  });
+  // The same customer can be robbed twice. Without an amount, a new message isn't about a case that is over.
+  const vague = same?.found.status === "CLOSED" && !reading?.amounts.length && reading?.aboutOwnAccount !== false;
+  return { known: same?.found, whole: !vague };
 }
 
 /** "Rahima Khatun", "rahima khatun (amma)" and "Mrs Rahima Khatun" are one person; a shared surname isn't enough. */

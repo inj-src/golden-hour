@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { FreezeRoute, Policy } from "../rules/policy.ts";
-import { chooseRoute, confirmation, covered, inHours, lockedAt, needsOf, stillToFreeze, useNightChannel } from "./freezing.ts";
+import { asDemanded, chooseRoute, confirmation, covered, inHours, lockedAt, needsOf, stillToFreeze, useNightChannel } from "./freezing.ts";
 
 const route = (over: Partial<FreezeRoute>): FreezeRoute => ({
   basis: "XX-M01", kind: "PERMANENT", evidence: ["TRACE"], policeReportAbove: null, approvalAbove: null, maxPerRequest: null,
@@ -95,4 +95,11 @@ test("money that left while a bank still decides can be frozen where it is now",
   };
   assert.equal(on(0), 60_000);
   assert.equal(on(60_000), 0, "the bank can still grant the first request");
+});
+
+test("when a bank wants more than its papers say, the next request brings it", () => {
+  const refused = [{ request: { basis: "XX-M01", amount: 20_000 }, result: { status: "REJECTED", reason: "POLICE_REPORT_REQUIRED" } }] as unknown as Parameters<typeof asDemanded>[1];
+  const missing = (amount: number) => chooseRoute(asDemanded(policy(route({})), refused, amount), amount, traced).missing;
+  assert.deepEqual(missing(20_000), ["POLICE_REPORT"]);
+  assert.deepEqual(missing(10_000), [], "a smaller sum was never refused");
 });

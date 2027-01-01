@@ -184,7 +184,7 @@ export async function finish(ctx: CaseContext, action: Action, result: Record<st
 
   await ctx.step({
     kind: "RESULT", title: resultTitle(request, result),
-    bank: request.type === "ASK_CALLER" ? (ctx.messages[0]!.bank as BankId) : bankAsked(ctx, request),
+    bank: request.type === "ASK_CALLER" ? ((ctx.messages.find((m) => m.id === request.message_id) ?? ctx.messages[0]!).bank as BankId) : bankAsked(ctx, request),
     evidence: typeof result.evidence_id === "string" ? [result.evidence_id] : [],
     // The one-time code proves who is calling. It is checked in code and never kept in a readable trace.
     data: request.type === "SEND_CODE" ? { sent: true } : { result },

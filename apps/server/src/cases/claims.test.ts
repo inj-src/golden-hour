@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { City } from "../city/client.ts";
 import type { Reading } from "../llm/understand.ts";
-import { reportMatches, resolveTransfers } from "./claims.ts";
+import { policeReports, reportMatches, resolveTransfers } from "./claims.ts";
 
 const now = new Date("2027-01-01T23:30:00+06:00");
 const payment = (ref: string, time: string, amount: number) => ({
@@ -45,4 +45,18 @@ test("a payment from a bank that isn't connected is the caller's own word, not a
   }).then((r) => r.transfers.length);
   assert.equal(await from("SKY"), 1, "the login can't show accounts there");
   assert.equal(await from("NEON"), 0, "the login would have shown it");
+});
+
+test("two police reports about two payments both count, each for its own", () => {
+  const stolen = ["TX-1", "TX-2"].map((ref, i) => ({ ref, amount: 30_000 + i })) as Parameters<typeof policeReports>[1];
+  const files = stolen.map((t, i) => ({ id: `F-${i}`, name: `report-${i}.pdf` }));
+  const read = stolen.map((t, i) => ({ name: `report-${i}.pdf`, kind: "POLICE_REPORT", transferRefs: [t.ref], amounts: [t.amount] }));
+  const ctx = { statements: [], messages: [{ id: "M-1", customerId: "C-1", attachments: files, reading: { files: read } }] } as unknown as Parameters<typeof policeReports>[0];
+  assert.deepEqual(policeReports(ctx, stolen).map((r) => [r.file.id, r.covers]), [["F-0", ["TX-1"]], ["F-1", ["TX-2"]]]);
+});
+
+test("two sums the caller names are two payments, even if one of them alone fits too", async () => {
+  const two = [payment("TX-1", "23:00", 20_000), payment("TX-2", "23:04", 35_000)];
+  assert.deepEqual(await find(two, { numberOfPayments: 2, amounts: [20_000, 35_000] }), ["TX-1", "TX-2"]);
+  assert.deepEqual(await find(two, { numberOfPayments: 1, amounts: [35_000] }), ["TX-2"]);
 });

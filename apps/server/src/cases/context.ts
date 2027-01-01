@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, sql } from "@golden/db";
+import { and, asc, desc, eq, inArray, isNull, ne, notInArray, or, sql } from "@golden/db";
 import type { BankId } from "@golden/shared";
 import { type City, cityFor } from "../city/client.ts";
 import type { CityFile } from "../city/types.ts";
@@ -33,6 +33,8 @@ export type CaseState = {
   identity?: { result: "YES" | "NO"; why: string };
   /** What we decided about each frozen payment a caller wants back: freeze id to decision. */
   releases?: Record<string, { release: boolean; reason: string; payment: string | null }>;
+  /** The freezes this release request is about, settled once the caller had their say. */
+  releaseOf?: string[];
 };
 
 /** Everything one pass over a case needs, read fresh from the database. */
@@ -92,15 +94,29 @@ export const advanceSoon = (runId: string, caseId: string, runAt?: Date) =>
 
 export const casesOfRun = (runId: string) => db.select().from(tables.cases).where(eq(tables.cases.runId, runId));
 
-/** An open theft case in this run that already covers one of these transfers. */
-export async function caseCovering(runId: string, refs: string[]) {
-  if (!refs.length) return undefined;
+/** Cases whose report still stands. One we turned down says nothing about its transfers or the accounts they reached. */
+export const reportStands = or(isNull(tables.cases.outcome), notInArray(tables.cases.outcome, ["REJECTED", "RELEASED", "DUPLICATE"]))!;
+
+/** Which theft case of this run handles each of these transfers. A transfer that no standing case has is left out. */
+export async function handledBy(runId: string, refs: string[]) {
+  if (!refs.length) return new Map<string, Case>();
   const list = sql.join(refs.map((ref) => sql`${ref}`), sql`, `);
-  const [found] = await db.select().from(tables.cases)
-    .where(and(eq(tables.cases.runId, runId), eq(tables.cases.kind, "THEFT"), sql`${tables.cases.transferRefs} && array[${list}]::text[]`))
+  const found = await db.select().from(tables.cases)
+    .where(and(eq(tables.cases.runId, runId), eq(tables.cases.kind, "THEFT"), reportStands, sql`${tables.cases.transferRefs} && array[${list}]::text[]`))
     // The case that asked for freezes is the one that handles the theft, even when a vaguer report came first.
-    .orderBy(desc(sql`exists (select 1 from actions a where a.case_id = "cases"."id" and a.type = 'REQUEST_FREEZE')`), asc(tables.cases.createdAt)).limit(1);
-  return found;
+    .orderBy(desc(sql`exists (select 1 from actions a where a.case_id = "cases"."id" and a.type = 'REQUEST_FREEZE')`), asc(tables.cases.createdAt));
+  return new Map(refs.flatMap((ref) => {
+    const first = found.find((c) => c.transferRefs.includes(ref));
+    return first ? [[ref, first] as const] : [];
+  }));
+}
+
+/** Looks again at the cases whose money passes through the same transfers, because we now claim a part of them. */
+export async function wakeSharing(ctx: CaseContext, refs: string[]) {
+  if (!refs.length) return;
+  const others = await db.selectDistinct({ id: tables.cases.id }).from(tables.trail).innerJoin(tables.cases, eq(tables.cases.id, tables.trail.caseId))
+    .where(and(eq(tables.cases.runId, ctx.run.id), eq(tables.cases.status, "OPEN"), ne(tables.cases.id, ctx.case.id), inArray(tables.trail.ref, refs)));
+  for (const { id } of others) await advanceSoon(ctx.run.id, id);
 }
 
 /** Changes a freeze the city told us about. Returns the case it belongs to, if it is one of ours. */

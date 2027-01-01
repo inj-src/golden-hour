@@ -8,9 +8,11 @@ import { log } from "../log.ts";
 /** US dollars per million tokens. An estimate: change it here if the price list changes. */
 const PRICE = { input: 0.25, cached: 0.025, output: 2 };
 
-const providers = [config.OPENAI_API_KEY, config.OPENAI_API_KEY_FALLBACK]
-  .filter((key) => key !== undefined)
-  .map((apiKey) => createOpenAI({ apiKey, baseURL: config.OPENAI_BASE_URL }));
+/** The base URL belongs to the first key only. The backup goes to OpenAI itself, so it works when the first address is down. */
+const providers = [
+  createOpenAI({ apiKey: config.OPENAI_API_KEY, baseURL: config.OPENAI_BASE_URL }),
+  ...(config.OPENAI_API_KEY_FALLBACK ? [createOpenAI({ apiKey: config.OPENAI_API_KEY_FALLBACK })] : []),
+];
 
 /** A call with less time than this is not worth starting. */
 const SHORTEST_CALL_MS = 1500;

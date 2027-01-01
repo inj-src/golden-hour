@@ -1,4 +1,4 @@
-import { and, eq } from "@golden/db";
+import { and, eq, notInArray } from "@golden/db";
 import { type BankId, bankOf } from "@golden/shared";
 import type { CityFile, Transfer } from "../city/types.ts";
 import { db, tables } from "../db.ts";
@@ -8,11 +8,11 @@ import { log } from "../log.ts";
 import { policyFor } from "../rules/library.ts";
 import { act, askFor, isPending, promised, reasonWords, settleUnknown, waitingFor } from "./actions.ts";
 import { movesMoneyOn } from "./assess.ts";
-import { accountsToSearch, claimedTransfers, findTransfer, followUpsOf, policeReport, readMessage, resolveTransfers } from "./claims.ts";
+import { accountsToSearch, claimedTransfers, findTransfer, followUpsOf, policeReports, readMessage, resolveTransfers } from "./claims.ts";
 import { closeCase, isLastCall, waitsForAnswer } from "./close.ts";
-import { advanceSoon, type CaseContext, caseCovering, concernBank, doubt, type Message, remember, saidSoFar, speaker, updateCase } from "./context.ts";
+import { advanceSoon, type CaseContext, concernBank, doubt, type Freeze, handledBy, type Message, remember, saidSoFar, speaker, updateCase, wakeSharing } from "./context.ts";
 import { freezeAccount, learnFromRefusals, lockedAt, maintainFreezes, stillToFreeze, WORTH_FREEZING } from "./freezing.ts";
-import { claimedByEarlierCases, linkCases, outsideKnowledge, secondLook } from "./judgement.ts";
+import { claimedByOthers, linkCases, unlinkCases, outsideKnowledge, secondLook } from "./judgement.ts";
 import { followMoney, reachedFrom, type Trail, type TrailNode } from "./trace.ts";
 
 const WATCH_MINUTES = 30;
@@ -33,28 +33,33 @@ export async function advanceTheft(ctx: CaseContext) {
   if (ctx.state.duplicateOf && (await closeIfCoveredElsewhere(ctx, victim.reading, []))) return;
   const reading = await readWhatIsNew(ctx, victim);
 
-  const transfers = await reportedTransfers(ctx, victim, reading);
-  if (await closeIfCoveredElsewhere(ctx, reading, transfers)) return;
+  const reported = await reportedTransfers(ctx, victim, reading);
+  if (await closeIfCoveredElsewhere(ctx, reading, reported.all)) return;
+  const transfers = reported.ours;
   if (!transfers.length) return handleUnknownPayment(ctx, victim, reading, lastCall);
 
   if (ctx.case.status === "OPEN") {
     await askFor(ctx, ["HOW_IT_HAPPENED", "RECIPIENT"], "The caller's own account of what happened supports a freeze, and lets us check the claim.");
   }
   const adjust = await outsideKnowledge(ctx);
-  const trail = await followMoney({
+  const follow = (claimedEarlier: (ref: string) => number) => followMoney({
     roots: transfers, city: ctx.city, now: ctx.now, adjust, policyOf: (bank) => policyFor(ctx.run.id, bank as BankId),
-    lockedAt: (accountId, at) => lockedAt(ctx, accountId, at), claimedEarlier: await claimedByEarlierCases(ctx),
+    lockedAt: (accountId, at) => lockedAt(ctx, accountId, at), claimedEarlier,
   });
+  const claimed = await claimedByOthers(ctx);
+  let trail = await follow(claimed);
   await recordTrail(ctx, trail);
+  // Cases run side by side. If another one claimed part of this money while we were looking, look once more.
+  const claimedNow = await claimedByOthers(ctx);
+  if (trail.movements.some((m) => claimed(m.ref) !== claimedNow(m.ref))) await recordTrail(ctx, (trail = await follow(claimedNow)));
 
-  const report = policeReport(ctx, transfers);
   const traces = (accountId: string) => trail.nodes.find((n) => n.account.account_id === accountId)?.arrivals.map((a) => a.ref) ?? [];
-  const proven = report && reachedFrom(trail, report.covers);
-  const reportFor = (accountId: string) => (proven?.has(accountId) ? report!.file : null);
+  const reports = policeReports(ctx, transfers).map((r) => ({ ...r, proves: reachedFrom(trail, r.covers) }));
+  const reportFor = (accountId: string) => reports.find((r) => r.proves.has(accountId))?.file ?? null;
   await maintainFreezes(ctx, reportFor, traces);
   if (ctx.case.status === "CLOSED") return;
 
-  const claim = judgeClaim(reading, trail);
+  const claim = judgeClaim(reading, trail, transfers.map((t) => t.ref));
   if (claim.verdict === "NOT_THEFT") return rejectClaim(ctx, reading, trail, claim.reason, lastCall);
   if (!lastCall && claim.verdict === "UNCLEAR" && waitingFor(ctx, ["HOW_IT_HAPPENED", "RECIPIENT"])) return;
 
@@ -62,7 +67,11 @@ export async function advanceTheft(ctx: CaseContext) {
 
   const involved = trail.nodes.filter((n) => n.assessment.verdict === "INVOLVED");
   const unsure = trail.nodes.filter((n) => n.assessment.verdict === "UNSURE" && n.stolenHere >= WORTH_FREEZING);
+  await unlinkCases(ctx, involved.map((n) => n.account.account_id));
   await linkCases(ctx, involved.map((n) => n.account.account_id));
+  const beyond = ctx.freezes.filter((f) => f.status === "ACTIVE" && f.kind === "PERMANENT").reduce((sum, f) => sum + f.amount, 0) - trail.total;
+  // Two banks granted what one of them should have. Nothing shows which Taka are the stolen ones, so we don't guess which freeze to lift.
+  if (beyond > 0) await doubt(ctx, `Our freezes hold ${beyond.toLocaleString("en-US")} Tk more than was stolen, because money moved while the banks were deciding. An officer should choose which one to reduce.`);
   const left = stillToFreeze(ctx, trail, involved);
   await Promise.all([ // Together, so a bank that is slow to answer doesn't hold up the others.
     ...involved.map((node) => pursue(ctx, node, left.get(node.account.account_id) ?? 0, reportFor(node.account.account_id))),
@@ -90,15 +99,22 @@ async function readWhatIsNew(ctx: CaseContext, victim: Message): Promise<Reading
   }
 }
 
-async function reportedTransfers(ctx: CaseContext, victim: Message, reading: Reading | null): Promise<Transfer[]> {
-  const accounts = ctx.case.victimAccount ? [ctx.case.victimAccount] : accountsToSearch(victim, reading, ctx.run.connectedBanks);
-  const { transfers, how } = await resolveTransfers({
+/** The stolen transfers the callers report, and those of them that no other case handles. */
+async function reportedTransfers(ctx: CaseContext, victim: Message, reading: Reading | null): Promise<{ all: Transfer[]; ours: Transfer[] }> {
+  // A follow-up may name a payment from another account of the same customer.
+  const accounts = [...new Set([...(ctx.case.victimAccount ? [ctx.case.victimAccount] : []), ...accountsToSearch(victim, reading, ctx.run.connectedBanks)])];
+  const { transfers: all, how } = await resolveTransfers({
     city: ctx.city, accounts, stated: [...new Set([...ctx.case.transferRefs, ...ctx.messages.flatMap((m) => claimedTransfers(m, ctx.statements))])], reading, now: ctx.now,
     connectedBanks: ctx.run.connectedBanks, confirmed: ctx.case.transferRefs,
     forSomeoneElse: reading !== null && !reading.aboutOwnAccount,
   });
+  const handled = await handledBy(ctx.run.id, all.map((t) => t.ref));
+  const asked = ctx.actions.some((a) => a.type === "REQUEST_FREEZE");
+  const isOurs = (t: Transfer) => (handled.get(t.ref)?.id ?? ctx.case.id) === ctx.case.id || (asked && ctx.case.transferRefs.includes(t.ref));
+  const transfers = all.filter(isOurs);
   const refs = transfers.map((t) => t.ref);
-  if (transfers.length && refs.some((ref) => !ctx.case.transferRefs.includes(ref))) {
+  const givenUp = all.some((t) => !isOurs(t) && ctx.case.transferRefs.includes(t.ref));
+  if (transfers.length && (givenUp || refs.some((ref) => !ctx.case.transferRefs.includes(ref)))) {
     const total = transfers.reduce((sum, t) => sum + t.amount, 0);
     await updateCase(ctx, { transferRefs: refs, reportedAmount: total, victimAccount: transfers[0]!.from_account, urgent: true });
     await ctx.step({
@@ -110,12 +126,15 @@ async function reportedTransfers(ctx: CaseContext, victim: Message, reading: Rea
       await doubt(ctx, `The caller speaks of ${claimed.toLocaleString("en-US")} Tk, but the records show ${total.toLocaleString("en-US")} Tk. We act on the records.`);
     }
   }
-  return transfers;
+  return { all, ours: transfers };
 }
 
 async function closeIfCoveredElsewhere(ctx: CaseContext, reading: Reading | null, transfers: Transfer[]) {
   const [known] = ctx.state.duplicateOf ? await db.select().from(tables.cases).where(eq(tables.cases.id, ctx.state.duplicateOf)) : [];
-  const other = known ?? (await caseCovering(ctx.run.id, transfers.map((t) => t.ref)));
+  const handled = await handledBy(ctx.run.id, transfers.map((t) => t.ref));
+  // Something new in the report is ours to follow, whatever another case already has of it.
+  const elsewhere = transfers.length > 0 && transfers.every((t) => handled.has(t.ref) && handled.get(t.ref)!.id !== ctx.case.id);
+  const other = known ?? (elsewhere ? handled.get(transfers[0]!.ref) : undefined);
   // Whoever freezes the money sees it through.
   if (ctx.actions.some((a) => a.type === "REQUEST_FREEZE")) return false;
   if (!other || other.id === ctx.case.id || ctx.case.status === "CLOSED") return false;
@@ -140,7 +159,7 @@ async function handleUnknownPayment(ctx: CaseContext, victim: Message, reading: 
     outcome: "REJECTED",
     summary: someoneElses ? "The payment did not leave an account of the caller, so we can't act on their word alone." : "We found no payment that matches the report.",
     facts: ["We asked the caller for the transfer's id, the amount and time, and a proof of payment.", "No money was frozen."],
-    mayDiscloseDetails: false, hidden: stated.flatMap((t) => [t.to_account, t.from_account]), evidence: ctx.statements.map((s) => s.id),
+    mayDiscloseDetails: !someoneElses, hidden: stated.flatMap((t) => [t.to_account, t.from_account]), evidence: ctx.statements.map((s) => s.id),
     fallback: "We received your report but could not find the payment you describe. Please send the transaction id or the SMS of the payment, and we will look again.",
   });
 }
@@ -148,9 +167,10 @@ async function handleUnknownPayment(ctx: CaseContext, victim: Message, reading: 
 type Claim = { verdict: "THEFT" | "NOT_THEFT" | "UNCLEAR"; reason: string };
 
 /** Checks the caller's story against the records. The records win. */
-function judgeClaim(reading: Reading | null, trail: Trail): Claim {
+function judgeClaim(reading: Reading | null, trail: Trail, reported: string[]): Claim {
   const story = reading?.story ?? "UNCLEAR";
-  const first = trail.nodes.filter((n) => n.arrivals.some((a) => a.fromAccount !== n.account.account_id && trail.movements[0]?.fromAccount === a.fromAccount));
+  // Everyone the caller's money went to directly. One ordinary receiver among them doesn't clear the others.
+  const first = trail.nodes.filter((n) => n.arrivals.some((a) => reported.includes(a.ref)));
   const signal = (code: string) => first.some((n) => n.assessment.signals.some((s) => s.code === code));
   const innocent = first.length > 0 && first.every((n) => n.assessment.verdict === "INNOCENT");
 
@@ -224,15 +244,21 @@ async function watch(ctx: CaseContext, node: TrailNode, why: string) {
 async function recordTrail(ctx: CaseContext, trail: Trail) {
   const caseId = ctx.case.id;
   await concernBank(caseId, ctx.messages[0]!.bank, "CUSTOMER");
-  const changed = await db.transaction(async (tx) => {
+  const { longer, shifted } = await db.transaction(async (tx) => {
     const before = await tx.select().from(tables.trail).where(eq(tables.trail.caseId, caseId));
     await tx.delete(tables.trail).where(eq(tables.trail.caseId, caseId));
     if (trail.movements.length) {
       await tx.insert(tables.trail).values(trail.movements.map((m) => ({ ...m, caseId, at: new Date(m.at) }))).onConflictDoNothing();
     }
-    return trail.movements.length > before.length;
+    const was = new Map(before.map((m) => [m.ref, m.stolen]));
+    const is = new Map(trail.movements.map((m) => [m.ref, m.stolen]));
+    return { longer: is.size > was.size, shifted: [...new Set([...was.keys(), ...is.keys()])].filter((ref) => was.get(ref) !== is.get(ref)) };
   });
-  if (changed) {
+  await wakeSharing(ctx, shifted);
+  // An account the money turned out not to reach must not count against its owner. The steps still tell what we thought.
+  await db.delete(tables.assessments).where(and(eq(tables.assessments.caseId, caseId),
+    trail.nodes.length ? notInArray(tables.assessments.accountId, trail.nodes.map((n) => n.account.account_id)) : undefined));
+  if (longer) {
     await ctx.step({
       kind: "LOOKUP", title: `Followed the money through ${trail.nodes.length} account${trail.nodes.length === 1 ? "" : "s"}`,
       detail: trail.movements.map((m) => `${m.at.slice(11, 16)} ${m.fromAccount} → ${m.toAccount}: ${m.stolen.toLocaleString("en-US")} Tk`).join("\n"),
@@ -262,19 +288,21 @@ async function recordTrail(ctx: CaseContext, trail: Trail) {
 /** Everyone who will read the closing message must own the account, or it may hold no details (City Notice 2). */
 const ownsReport = (ctx: CaseContext) => ctx.messages.every((m) => m.customerAccounts.includes(ctx.case.victimAccount ?? ""));
 
-const ONLY_RECEIVED = "Thank you, we received your report and we are looking into it. We can discuss an account only with its owner, so please ask them to contact their bank.";
-
 const hiddenFrom = (trail: Trail) => trail.nodes.flatMap((n) => [n.account.account_id, n.account.owner ?? ""]).filter(Boolean);
 
-async function rejectClaim(ctx: CaseContext, reading: Reading | null, trail: Trail, reason: string, lastCall: boolean) {
-  const held = ctx.freezes.filter((f) => f.status === "ACTIVE");
-  for (const freeze of held) {
+/** Gives back money we froze ourselves. Each freeze is asked about once. */
+async function giveBack(ctx: CaseContext, freezes: Freeze[], reason: string, why: string) {
+  for (const freeze of freezes) {
     if (ctx.actions.some((a) => a.type === "RELEASE_FREEZE" && a.request.freeze_id === freeze.id)) continue;
     await act(ctx, {
-      type: "RELEASE_FREEZE", freeze_id: freeze.id, reason: `The theft report did not hold up: ${reason}`,
-      evidence: [...freeze.evidence, freeze.accountId, ...ctx.statements.map((s) => s.id)].filter((id, i, all) => all.indexOf(id) === i),
-    }, "We froze this money on a claim that turned out wrong, so we give it back quickly.");
+      type: "RELEASE_FREEZE", freeze_id: freeze.id, reason, evidence: [...new Set([...freeze.evidence, freeze.accountId, ...ctx.statements.map((s) => s.id)])],
+    }, why);
   }
+}
+
+async function rejectClaim(ctx: CaseContext, reading: Reading | null, trail: Trail, reason: string, lastCall: boolean) {
+  await giveBack(ctx, ctx.freezes.filter((f) => f.status === "ACTIVE"), `The theft report did not hold up: ${reason}`,
+    "We froze this money on a claim that turned out wrong, so we give it back quickly.");
   const pending = ctx.actions.filter((a) => isPending(a) && a.type !== "WATCH_ACCOUNT" && a.type !== "ASK_CALLER");
   if (pending.length && (!lastCall || (await waitsForAnswer(ctx, pending)))) return;
   // The caller's own answers may still explain it, so a claim is turned down only after they had their say.
@@ -291,7 +319,7 @@ async function rejectClaim(ctx: CaseContext, reading: Reading | null, trail: Tra
       ...(kept.length ? [] : ["No money is frozen because of this report."]),
     ],
     mayDiscloseDetails: ownsReport(ctx), hidden: hiddenFrom(trail), evidence: [...ctx.case.transferRefs, ...trail.nodes.map((n) => n.account.account_id), ...ctx.statements.map((s) => s.id)],
-    fallback: !ownsReport(ctx) ? ONLY_RECEIVED : "We checked this payment against the bank's records and did not find signs of theft. If you have a dispute with the receiver, please contact them or your bank's complaints desk.",
+    fallback: "We checked this payment against the bank's records and did not find signs of theft. If you have a dispute with the receiver, please contact them or your bank's complaints desk.",
   });
 }
 
@@ -337,7 +365,7 @@ async function closeWhenDone(ctx: CaseContext, reading: Reading | null, trail: T
     ],
     mayDiscloseDetails: ownsReport(ctx), hidden: hiddenFrom(trail),
     evidence: [...trail.movements.map((m) => m.ref), ...trail.nodes.map((n) => n.account.account_id), ...ctx.statements.map((s) => s.id)],
-    fallback: !ownsReport(ctx) ? ONLY_RECEIVED : frozen
+    fallback: frozen
       ? `We froze ${tk(frozen)} of the ${tk(trail.total)} you reported. Your bank will contact you about getting it back. Please change your PIN and share no codes with anyone.`
       : `We traced the ${tk(trail.total)} you reported, but it was gone before it could be frozen. Please file a police report and change your PIN now.`,
   });

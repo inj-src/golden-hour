@@ -32,6 +32,22 @@ function evidenceFor(ctx: CaseContext, accountId: string, traces: string[], repo
   } satisfies Record<EvidenceKind, string[]>;
 }
 
+/**
+ * The bank's routes with the proof it asked for when it refused us. If its documents and the bank disagree, the bank is right.
+ * A refusal over a larger sum says nothing about a smaller one.
+ */
+export function asDemanded(policy: Policy, refused: Pick<Action, "request" | "result">[], amount: number): Policy {
+  const demanded = (basis: string) => refused.filter((a) => a.request.basis === basis && Number(a.request.amount ?? 0) <= amount)
+    .flatMap((a): EvidenceKind[] => (a.result?.reason === "POLICE_REPORT_REQUIRED" ? ["POLICE_REPORT"] : a.result?.reason === "EVIDENCE_MISSING" ? ["STATEMENT", "ACCOUNT_CHECK"] : []));
+  const more = (kinds: EvidenceKind[], basis: string) => [...new Set([...kinds, ...demanded(basis)])];
+  return {
+    ...policy,
+    routes: policy.routes.map((r) => ({
+      ...r, evidence: more(r.evidence, r.basis), temporary: r.temporary && { ...r.temporary, confirmEvidence: more(r.temporary.confirmEvidence, r.basis) },
+    })),
+  };
+}
+
 /** What a route asks for at this amount, and what of it we still lack. */
 export function needsOf(route: FreezeRoute, amount: number, have: Record<EvidenceKind, string[]>): Needs {
   const kinds = new Set<EvidenceKind>(route.evidence);
@@ -123,7 +139,7 @@ export async function freezeAccount(ctx: CaseContext, node: TrailNode, wanted: n
   if (target < WORTH_FREEZING) return;
 
   const requests = ctx.actions.filter((a) => a.type === "REQUEST_FREEZE" && a.request.account_id === accountId);
-  const policy = await policyFor(ctx.run.id, bank);
+  const policy = asDemanded(await policyFor(ctx.run.id, bank), requests.filter((a) => a.result?.status === "REJECTED"), target);
   const traces = node.arrivals.map((m) => m.ref);
   const have = evidenceFor(ctx, accountId, traces, report, target);
   const refusal = ctx.actions.find((a) => a.type === "ESCALATE" && a.request.account_id === accountId && !isPending(a) &&
@@ -181,8 +197,10 @@ export async function learnFromRefusals(ctx: CaseContext) {
       await askFor(ctx, ["HOW_IT_HAPPENED"], "The bank asks for more evidence.");
     }
     const final = reason === "DUPLICATE_REQUEST" || reason === "BASIS_INVALID" || reason === "EVIDENCE_MISSING";
-    const sameReason = ctx.actions.filter((a) => a.type === "REQUEST_FREEZE" && a.request.account_id === account && a.result?.reason === reason);
-    if (final && (reason === "DUPLICATE_REQUEST" || sameReason.length > 1)) {
+    // Parts of one sum are asked for together and refused together. Only a request sent after a refusal shows that our answer to it didn't help.
+    const again = ctx.actions.some((a) => a.type === "REQUEST_FREEZE" && a.request.account_id === account && a.result?.reason === reason &&
+      a.readyAt !== null && a.readyAt <= cityTimeOf(ctx.run, action.createdAt));
+    if (final && (reason === "DUPLICATE_REQUEST" || again)) {
       await remember(ctx, { refusedAccounts: [...(ctx.state.refusedAccounts ?? []), account] });
       await doubt(ctx, `The bank refused to freeze ${taka(request.amount)} on ${account}: ${reason}.`);
     }
@@ -199,19 +217,12 @@ export async function maintainFreezes(ctx: CaseContext, reportFor: (accountId: s
     const busy = ctx.actions.some((a) => isPending(a) && (a.request.freeze_id === freeze.id || a.renews === freeze.id));
     if (busy) continue;
 
-    const policy = await policyFor(ctx.run.id, freeze.bank as BankId);
+    const rules = await policyFor(ctx.run.id, freeze.bank as BankId);
     const have = evidenceFor(ctx, freeze.accountId, traces(freeze.accountId).length ? traces(freeze.accountId) : freeze.evidence.filter((e) => e.startsWith("TX-")), reportFor(freeze.accountId), freeze.amount);
     const refused = ctx.actions.filter((a) => a.type === "CONFIRM_FREEZE" && a.request.freeze_id === freeze.id && a.result?.status === "REJECTED");
     const invalid = refused.filter((a) => a.result?.reason === "BASIS_INVALID").map((a) => a.request.basis);
-    const routes = policy.routes.filter((r) => !invalid.includes(r.basis));
-    const plan = confirmation(routes.length ? { ...policy, routes } : policy, freeze, have, underReview);
-    // If the bank wants more than its papers say, the bank is right.
-    const demanded: EvidenceKind[] = refused.flatMap((a) => a.result?.reason === "POLICE_REPORT_REQUIRED" ? ["POLICE_REPORT" as const]
-      : a.result?.reason === "EVIDENCE_MISSING" ? ["STATEMENT" as const, "ACCOUNT_CHECK" as const] : []);
-    for (const kind of new Set(demanded)) {
-      if (!have[kind].length) plan.missing.push(kind);
-      else if (!have[kind].some((id) => plan.evidence.includes(id))) plan.evidence.push(...have[kind]);
-    }
+    const routes = rules.routes.filter((r) => !invalid.includes(r.basis));
+    const plan = confirmation(asDemanded(routes.length ? { ...rules, routes } : rules, refused, freeze.amount), freeze, have, underReview);
 
     if (!plan.missing.length && !refused.some((a) => String(a.request.evidence) === String(plan.evidence) && a.request.basis === plan.basis)) {
       await act(ctx, { type: "CONFIRM_FREEZE", freeze_id: freeze.id, basis: plan.basis, evidence: plan.evidence },
@@ -227,7 +238,7 @@ export async function maintainFreezes(ctx: CaseContext, reportFor: (accountId: s
     }
     if (!freeze.expiresAt) continue;
 
-    const route = policy.routes.find((r) => r.kind === "TEMPORARY" && r.temporary?.renewable);
+    const route = rules.routes.find((r) => r.kind === "TEMPORARY" && r.temporary?.renewable);
     const renewAt = addMinutes(freeze.expiresAt, -(route?.temporary?.minutes ?? 0) * (1 - RENEW_AFTER_SHARE));
     if (ctx.now < renewAt) await advanceSoon(ctx.run.id, ctx.case.id, realTimeOf(ctx.run, renewAt));
     else if (route && minutesBetween(ctx.now, freeze.expiresAt) > 0) {

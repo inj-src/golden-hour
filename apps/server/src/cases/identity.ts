@@ -1,7 +1,8 @@
 import { z } from "zod";
 import type { Account, AccountTransfer } from "../city/types.ts";
-import { minutesBetween } from "../engine/clock.ts";
+import { minutesBetween, timeToThink } from "../engine/clock.ts";
 import { askLlm } from "../llm/gateway.ts";
+import { log } from "../log.ts";
 import { act, askFor, isPending, promised } from "./actions.ts";
 import { type CaseContext, remember } from "./context.ts";
 
@@ -48,9 +49,14 @@ export async function verifyCaller(
   else if (!activity) verdict = { result: "NO", why: "The caller could not describe the account's recent activity." };
   else {
     const { knowledge, reason } = await askLlm({
-      purpose: "check the caller's knowledge", instructions: ACTIVITY, runId: ctx.run.id, caseId: ctx.case.id,
+      purpose: "check the caller's knowledge", instructions: ACTIVITY, runId: ctx.run.id, caseId: ctx.case.id, withinMs: timeToThink(ctx.run),
       schema: z.object({ knowledge: z.enum(["CORRECT", "VAGUE", "WRONG"]), reason: z.string() }),
       input: JSON.stringify({ callerSays: activity, records: transfers.slice(0, 40), monthly: account.monthly }),
+    }).catch((error) => {
+      // While there is time the job runs again. At the end an unchecked caller counts as a stranger.
+      if (timeToThink(ctx.run) > 0) throw error;
+      log.error("no time to check the caller", error, { case: ctx.case.cityCaseId });
+      return { knowledge: "VAGUE" as const, reason: "We could not check in time whether the caller knows this account." };
     });
     const sim = simFresh ? " The SIM was changed in the last 72 hours, so the code counts for nothing." : "";
     verdict = { result: knowledge === "CORRECT" ? "YES" : "NO", why: reason + sim };

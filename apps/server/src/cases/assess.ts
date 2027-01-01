@@ -90,8 +90,8 @@ export function assess(facts: AccountFacts): Assessment {
     add("aboveUsualPayment", `${taka(arrival.amount)} is more than a ${account.type.toLowerCase()} account usually receives at once`);
   }
 
-  // One buyer who pays in two parts is one person. Banks that are not connected hide who paid.
-  const strangers = new Set(tonight.filter((t) => t.dir === "IN" && t.amount >= LARGE_PAYMENT && t.other_bank !== "CASH" && !dealtBefore(t)).map((t) => t.other ?? t.ref));
+  // One buyer who pays in two parts is one person, and a payer we can't name may be one we counted already.
+  const strangers = new Set(tonight.filter((t) => t.dir === "IN" && t.amount >= LARGE_PAYMENT && t.other_bank !== "CASH" && t.other && !dealtBefore(t)).map((t) => t.other));
   if (strangers.size >= 2 && !isAgent && !isBusiness) {
     add("severalStrangers", `${strangers.size} people paid this account for the first time tonight`);
   }

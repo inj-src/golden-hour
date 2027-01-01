@@ -1,0 +1,7 @@
+{$SITE} {
+	encode gzip
+	reverse_proxy app:4000 {
+		# The login limit counts tries per address, so a client may not choose its own.
+		header_up X-Real-IP {remote_host}
+	}
+}

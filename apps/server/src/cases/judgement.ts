@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull, lt, ne, notInArray, or, sql } from "@golden/db";
+import { and, asc, desc, eq, inArray, ne, notInArray, or } from "@golden/db";
 import type { Signal } from "@golden/shared";
 import { z } from "zod";
 import type { Account } from "../city/types.ts";
@@ -6,7 +6,7 @@ import { db, tables } from "../db.ts";
 import { timeToThink } from "../engine/clock.ts";
 import { askLlm } from "../llm/gateway.ts";
 import { type Assessment, verdictOf } from "./assess.ts";
-import type { CaseContext } from "./context.ts";
+import { type CaseContext, reportStands } from "./context.ts";
 import type { TrailNode } from "./trace.ts";
 
 const ANOTHER_VICTIM = 2;
@@ -34,7 +34,7 @@ export async function outsideKnowledge(ctx: CaseContext) {
     db.select().from(tables.corrections).orderBy(desc(tables.corrections.createdAt)),
     db.select({ accountId: tables.assessments.accountId }).from(tables.assessments)
       .innerJoin(tables.cases, eq(tables.cases.id, tables.assessments.caseId))
-      .where(and(eq(tables.cases.runId, ctx.run.id), ne(tables.cases.id, ctx.case.id), eq(tables.assessments.verdict, "INVOLVED"))),
+      .where(and(eq(tables.cases.runId, ctx.run.id), ne(tables.cases.id, ctx.case.id), eq(tables.assessments.verdict, "INVOLVED"), reportStands)),
   ]);
   const elsewhere = new Set(reported.map((r) => r.accountId));
 
@@ -89,20 +89,55 @@ export async function secondLook(ctx: CaseContext, node: TrailNode, story: strin
   });
 }
 
+type Claimant = {
+  id: string; openedAt: Date; closed: boolean;
+  /** When it first asked for a freeze because of this very transfer, and when it first asked for any. */
+  coveredAt: Date | null; askedAt: Date | null;
+};
+
 /**
- * How much of each transfer belongs to the victims of earlier cases. When two thefts meet in one account and some of it
- * moves on, the same Taka can't be both victims' money: the earlier case follows it, ours is what stayed behind.
+ * Whose claim on shared money comes first: a closed case's, because it can't change any more, then the one whose freeze
+ * was asked for because of it, then the one that asked a bank for anything first, and else the one that opened first.
  */
-export async function claimedByEarlierCases(ctx: CaseContext) {
-  const rows = await db.select({ ref: tables.trail.ref, stolen: sql<number>`sum(${tables.trail.stolen})`.mapWith(Number) })
-    .from(tables.trail).innerJoin(tables.cases, eq(tables.cases.id, tables.trail.caseId))
-    .where(and(
-      eq(tables.cases.runId, ctx.run.id),
-      or(lt(tables.cases.openedAt, ctx.case.openedAt), and(eq(tables.cases.openedAt, ctx.case.openedAt), lt(tables.cases.id, ctx.case.id))),
-      or(isNull(tables.cases.outcome), notInArray(tables.cases.outcome, ["REJECTED", "RELEASED", "DUPLICATE"])),
-    )).groupBy(tables.trail.ref);
-  const claimed = new Map(rows.map((r) => [r.ref, r.stolen]));
+export function claimsBefore(other: Claimant, ours: Claimant) {
+  if (other.closed) return true;
+  for (const when of ["coveredAt", "askedAt"] as const) {
+    const [theirs, mine] = [other[when]?.getTime() ?? Infinity, ours[when]?.getTime() ?? Infinity];
+    if (theirs !== mine) return theirs < mine;
+  }
+  return (other.openedAt.getTime() - ours.openedAt.getTime() || other.id.localeCompare(ours.id)) < 0;
+}
+
+/**
+ * How much of each transfer belongs to the victims of other cases that come before ours. When two thefts meet in one account
+ * and some of it moves on, the same Taka can't be both victims' money: one case follows it, and the other's is what stayed behind.
+ */
+export async function claimedByOthers(ctx: CaseContext) {
+  const [rows, asked] = await Promise.all([
+    db.select({ ref: tables.trail.ref, stolen: tables.trail.stolen, id: tables.cases.id, openedAt: tables.cases.openedAt, status: tables.cases.status })
+      .from(tables.trail).innerJoin(tables.cases, eq(tables.cases.id, tables.trail.caseId))
+      .where(and(eq(tables.cases.runId, ctx.run.id), ne(tables.cases.id, ctx.case.id), reportStands)),
+    db.select({ caseId: tables.actions.caseId, request: tables.actions.request, result: tables.actions.result, at: tables.actions.createdAt }).from(tables.actions)
+      .where(and(eq(tables.actions.runId, ctx.run.id), eq(tables.actions.type, "REQUEST_FREEZE"))).orderBy(asc(tables.actions.createdAt)),
+  ]);
+  const standing = asked.filter((a) => a.result?.status !== "REJECTED");
+  const claimant = (id: string, openedAt: Date, closed: boolean, ref: string): Claimant => {
+    const requests = standing.filter((a) => a.caseId === id);
+    const covering = requests.find((a) => Array.isArray(a.request.evidence) && a.request.evidence.includes(ref));
+    return { id, openedAt, closed, coveredAt: covering?.at ?? null, askedAt: requests[0]?.at ?? null };
+  };
+  const claimed = new Map<string, number>();
+  for (const { ref, stolen, id, openedAt, status } of rows) {
+    if (claimsBefore(claimant(id, openedAt, status === "CLOSED", ref), claimant(ctx.case.id, ctx.case.openedAt, false, ref))) claimed.set(ref, (claimed.get(ref) ?? 0) + stolen);
+  }
   return (ref: string) => claimed.get(ref) ?? 0;
+}
+
+/** Drops links that rest on an account we no longer suspect. */
+export async function unlinkCases(ctx: CaseContext, suspicious: string[]) {
+  const { caseId, otherCaseId, accountId } = tables.caseLinks;
+  await db.delete(tables.caseLinks).where(and(
+    or(eq(caseId, ctx.case.id), eq(otherCaseId, ctx.case.id)), suspicious.length ? notInArray(accountId, suspicious) : undefined));
 }
 
 /** Connects this case to others whose stolen money reached the same suspicious account. */
@@ -110,7 +145,7 @@ export async function linkCases(ctx: CaseContext, suspicious: string[]) {
   if (!suspicious.length) return;
   const others = await db.selectDistinct({ id: tables.cases.id, name: tables.cases.cityCaseId, accountId: tables.assessments.accountId })
     .from(tables.assessments).innerJoin(tables.cases, eq(tables.cases.id, tables.assessments.caseId))
-    .where(and(eq(tables.cases.runId, ctx.run.id), ne(tables.cases.id, ctx.case.id), eq(tables.assessments.verdict, "INVOLVED"),
+    .where(and(eq(tables.cases.runId, ctx.run.id), ne(tables.cases.id, ctx.case.id), eq(tables.assessments.verdict, "INVOLVED"), reportStands,
       inArray(tables.assessments.accountId, suspicious)));
   for (const other of others) {
     const added = await db.insert(tables.caseLinks).values([

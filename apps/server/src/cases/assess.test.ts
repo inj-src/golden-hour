@@ -48,4 +48,6 @@ test("one buyer who pays in two parts is not several strangers", () => {
   const codes = (...transfers: AccountTransfer[]) => assess(facts({ transfers })).signals.map((s) => s.code);
   assert.equal(codes(part("TX-1", "BC-1"), part("TX-2", "BC-1")).includes("severalStrangers"), false);
   assert.equal(codes(part("TX-1", "BC-1"), part("TX-2", "BC-2")).includes("severalStrangers"), true);
+  const unnamed = { ...part("TX-2", ""), other: undefined, dealt_before: false };
+  assert.equal(codes(part("TX-1", "BC-1"), unnamed).includes("severalStrangers"), false, "the unnamed payer may be the same one");
 });

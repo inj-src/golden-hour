@@ -74,6 +74,8 @@ async function dispatch(run: Run, event: CityEvent): Promise<void> {
         customerName: event.customer.name, customerAccounts: event.customer.accounts, text: event.text,
         transferRef: event.transfer_ref, attachments: event.attachments,
       }).onConflictDoNothing();
+      // It reached us after the run ended, when the city takes no more cases.
+      if (run.status === "ENDED") return;
       return enqueue({ lane: `message:${run.id}:${event.id}`, kind: "read", runId: run.id, payload: { messageId: event.id } });
 
     case "ACTION_RESULT": {
