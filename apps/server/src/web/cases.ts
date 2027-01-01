@@ -9,9 +9,9 @@ import { mayReadStep, redact, redactDeep, viewFor } from "./visibility.ts";
 const { cases, caseBanks, messages, freezes, steps, llmCalls, runs, trail, assessments, caseLinks, corrections } = tables;
 
 /** Cases for a list, newest first. With a bank, only the ones that concern it. */
-export async function listCases(bank: BankId | null, limit = 100) {
+export async function listCases(bank: BankId | null, limit = 100, runId?: string) {
   const rows = await db.select({
-    id: cases.id, name: cases.cityCaseId, run: runs.cityRunId, running: sql<boolean>`${runs.status} = 'RUNNING'`, kind: cases.kind,
+    id: cases.id, runId: cases.runId, updatedAt: sql<Date>`coalesce((select max(s.created_at) from ${steps} s where s.case_id = ${cases.id}), ${cases.createdAt})`.mapWith(cases.createdAt), name: cases.cityCaseId, run: runs.cityRunId, running: sql<boolean>`${runs.status} = 'RUNNING'`, kind: cases.kind,
     status: cases.status, outcome: cases.outcome, amount: cases.reportedAmount, urgent: cases.urgent, doubts: sql<number>`cardinality(${cases.doubts})`.mapWith(Number),
     openedAt: cases.openedAt, closedAt: cases.closedAt, createdAt: cases.createdAt,
     customer: sql<string | null>`(select m.customer_name from ${messages} m where m.case_id = ${cases.id} order by m.at limit 1)`,
@@ -23,7 +23,9 @@ export async function listCases(bank: BankId | null, limit = 100) {
       or (l.run_id = ${cases.runId} and l.message_id in (select m.id from ${messages} m where m.run_id = ${cases.runId} and m.case_id = ${cases.id}))), 0)`.mapWith(Number),
     linked: sql<number>`(select count(distinct k.other_case_id) from ${caseLinks} k where k.case_id = ${cases.id})`.mapWith(Number),
   }).from(cases).innerJoin(runs, eq(runs.id, cases.runId))
-    .where(bank ? sql`exists (select 1 from ${caseBanks} b where b.case_id = ${cases.id} and b.bank = ${bank})` : undefined)
+    .where(and(
+      bank ? sql`exists (select 1 from ${caseBanks} b where b.case_id = ${cases.id} and b.bank = ${bank})` : undefined, runId ? eq(cases.runId, runId) : undefined,
+    ))
     .orderBy(desc(cases.createdAt)).limit(limit);
   return rows.map((row) => (bank && row.customerBank !== bank ? { ...row, customer: null } : row));
 }
@@ -56,7 +58,7 @@ export async function readCase(id: string, bank: BankId | null) {
   const mine = await visibleLinks(links, bank);
 
   return {
-    id, name: found.cityCaseId, run: run.cityRunId, running: run.status === "RUNNING", kind: found.kind, status: found.status, outcome: found.outcome,
+    id, runId: found.runId, name: found.cityCaseId, run: run.cityRunId, running: run.status === "RUNNING", kind: found.kind, status: found.status, outcome: found.outcome,
     amount: found.reportedAmount, urgent: found.urgent, openedAt: found.openedAt, closedAt: found.closedAt,
     banks: roles, costUsd: cost[0]!.usd, llmCalls: cost[0]!.calls,
     doubts: found.doubts.map((d) => redact(view, d)),
