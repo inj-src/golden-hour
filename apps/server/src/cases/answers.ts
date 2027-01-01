@@ -25,7 +25,11 @@ const SCRIPT = {
   ENGLISH: "English.",
 } satisfies Record<Reading["language"], string>;
 
-const FALLBACK = "Apnar message peyechi. Ei muhurte uttor dite parchi na, apnar bank office time e shahajjo korbe. (We received your message. Your bank can help you during office hours.)";
+const FALLBACK: Record<Reading["language"], string> = {
+  BANGLA: "আপনার বার্তা আমরা পেয়েছি। এই মুহূর্তে উত্তর দিতে পারছি না। আপনার ব্যাংক অফিস সময়ে সাহায্য করবে।",
+  BANGLISH: "Apnar message peyechi. Ei muhurte uttor dite parchi na, apnar bank office time e shahajjo korbe.",
+  ENGLISH: "We received your message. We can't answer it right now, but your bank can help you during office hours.",
+};
 
 /** What a customer may hear about their own accounts. Owning the account is the full check (City Notice 2). */
 async function ownRecords(city: City, accounts: string[]) {
@@ -76,6 +80,6 @@ export async function answerMessage(run: Run, city: City, message: Message, read
     return { reply: scrub(reply), sources };
   } catch (error) {
     log.error("could not write an answer", error, { message: message.id });
-    return { reply: FALLBACK, sources: [] };
+    return { reply: FALLBACK[reading.language], sources: [] };
   }
 }

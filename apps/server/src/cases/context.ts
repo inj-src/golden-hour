@@ -21,6 +21,10 @@ export type Freeze = typeof tables.freezes.$inferSelect;
 export type CaseState = {
   /** How many answers and later messages the last reading of the caller's words had seen. */
   statementsRead?: number;
+  /** When the LLM last failed to read the caller, in real time. */
+  readFailedAt?: number;
+  /** The reported transfer was matched to a sum that only keywords picked out. A real reading may still correct it. */
+  guessed?: boolean;
   /** The LLM's second opinion on accounts we were unsure about: account id to a change of score. */
   opinions?: Record<string, { change: number; reason: string }>;
   /** Accounts the bank told us not to ask about again. */

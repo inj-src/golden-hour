@@ -6,6 +6,7 @@ import { cityNow, timeToThink } from "../engine/clock.ts";
 import { enqueue } from "../engine/queue.ts";
 import { getRun, type Run } from "../engine/runs.ts";
 import { recordStep } from "../engine/steps.ts";
+import { readByKeywords } from "../llm/keywords.ts";
 import type { Reading } from "../llm/understand.ts";
 import { log } from "../log.ts";
 import { answerMessage } from "./answers.ts";
@@ -29,10 +30,14 @@ export async function readNewMessage(runId: string, messageId: string, attempt =
   try {
     if (!message.reading) await readMessage({ runId, city: cityFor(run.cityRunId), message, statements: [], withinMs: timeToThink(run) });
   } catch (error) {
-    // A theft can't wait for the LLM. With a transfer's id we can already start from the records, and without one
-    // we try a few times and then treat it as a theft report, so that nobody is left without an answer.
-    if (!message.transferRef && attempt < TRIES_TO_READ && timeToThink(run) > 0) throw error;
-    log.error("starting a case without the LLM", error, { message: messageId });
+    // A theft can't wait for the LLM. With a transfer's id we can already start from the records, and with a sum too once
+    // a second try has failed: one slow call must not decide what a message is. Anything else is tried a few times, and
+    // then sorted by its words, so that nobody is left without an answer.
+    const reading = readByKeywords(message);
+    const canStart = message.transferRef !== null || (attempt > 1 && reading.intent === "THEFT_REPORT" && reading.amounts.length > 0);
+    if (!canStart && attempt < TRIES_TO_READ && timeToThink(run) > 0) throw error;
+    log.error("sorting a message without the LLM", error, { message: messageId });
+    await db.update(tables.messages).set({ reading }).where(messageKey(runId, messageId));
   }
   await enqueue({ lane: `intake:${runId}`, kind: "sort", runId, payload: { messageId } });
 }
@@ -53,7 +58,9 @@ export async function sortMessage(runId: string, messageId: string) {
 
   if (intent === "THEFT_REPORT") {
     const { known, whole } = await matchingCase(run, message, reading);
-    if (known && known.status === "OPEN" && reading?.aboutOwnAccount !== false) {
+    // Keywords can't tell a relative from the owner, so then only someone with the robbed account may join its case.
+    const mayJoin = reading?.aboutOwnAccount !== false && (!reading?.byKeywords || (!!known?.victimAccount && own.has(known.victimAccount)));
+    if (known && known.status === "OPEN" && mayJoin) {
       // In the case's own lane, so nobody can join while its closing message is being written for those already in it.
       return enqueue({ lane: `case:${known.id}`, kind: "join", runId, payload: { caseId: known.id, messageId } });
     }
@@ -125,7 +132,9 @@ export function sameName(said: string | null | undefined, real: string) {
   return needed.length > 1 && needed.every((word) => spoken.has(word));
 }
 
-async function openCase(run: Run, message: Message, kind: Case["kind"], reading: Reading | null, state: CaseState = {}) {
+async function openCase(run: Run, message: Message, kind: Case["kind"], reading: Reading | null, known: CaseState = {}) {
+  // No number of answers equals -1, so the case reads the caller again until the LLM has understood them.
+  const state = reading?.byKeywords ? { ...known, statementsRead: -1 } : known;
   const city = cityFor(run.cityRunId);
   let cityCaseId: string;
   try {
@@ -146,7 +155,7 @@ async function openCase(run: Run, message: Message, kind: Case["kind"], reading:
   });
   if (reading) {
     await recordStep(run, { caseId: opened!.id, messageId: message.id }, {
-      kind: "LLM", bank: message.bank as BankId, title: `Understood as: ${{ THEFT: "a theft report", RELEASE: "a request to release frozen money", QUESTION: "a question about someone else's account" }[kind]}`,
+      kind: reading.byKeywords ? "DECISION" : "LLM", bank: message.bank as BankId, title: `Understood as: ${{ THEFT: "a theft report", RELEASE: "a request to release frozen money", QUESTION: "a question about someone else's account" }[kind]}`,
       detail: reading.summary, evidence: [message.id],
       data: { amounts: reading.amounts, transferRefs: reading.transferRefs, story: reading.story, aboutOwnAccount: reading.aboutOwnAccount, files: reading.files },
     });
