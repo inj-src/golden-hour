@@ -1,0 +1,23 @@
+{
+  "name": "@golden/server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch --env-file=../../.env src/main.ts",
+    "start": "node src/main.ts",
+    "typecheck": "tsc -p .",
+    "test": "node --import ./test-env.ts --test \"src/**/*.test.ts\"",
+    "play": "node --env-file=../../.env scripts/play.ts",
+    "prepare-library": "node --env-file=../../.env scripts/prepare-library.ts"
+  },
+  "dependencies": {
+    "@ai-sdk/openai": "^4.0.145",
+    "@golden/db": "workspace:*",
+    "@golden/shared": "workspace:*",
+    "@hono/node-server": "^2.2.0",
+    "ai": "^7.1.23",
+    "better-auth": "^1.7.32",
+    "hono": "^5.0.7",
+    "zod": "^4.6.7"
+  }
+}

@@ -1,0 +1,269 @@
+{
+  "BCB": {
+    "routes": [
+      {
+        "basis": "BC-M04",
+        "kind": "PERMANENT",
+        "evidence": [
+          "TRACE"
+        ],
+        "policeReportAbove": null,
+        "approvalAbove": 100000,
+        "maxPerRequest": null,
+        "severalRequestsAllowed": false,
+        "nightChannel": null,
+        "temporary": null
+      }
+    ],
+    "release": {
+      "documents": [
+        "BC-M04"
+      ],
+      "evidence": [
+        "ACCOUNT_CHECK",
+        "TRACE"
+      ],
+      "conditions": [
+        "The payment must fit the account's normal business.",
+        "The bank must check that the owner's explanation is true; account ownership alone is not a reason to release the money."
+      ]
+    },
+    "usualActivity": [
+      {
+        "accountType": "STUDENT",
+        "monthlyIn": 20000,
+        "largestPayment": 10000
+      },
+      {
+        "accountType": "SALARY",
+        "monthlyIn": 70000,
+        "largestPayment": 50000
+      },
+      {
+        "accountType": "PERSONAL",
+        "monthlyIn": 70000,
+        "largestPayment": 50000
+      }
+    ]
+  },
+  "DOEL": {
+    "routes": [
+      {
+        "basis": "DW-C11",
+        "kind": "PERMANENT",
+        "evidence": [
+          "TRACE"
+        ],
+        "policeReportAbove": null,
+        "approvalAbove": null,
+        "maxPerRequest": 50000,
+        "severalRequestsAllowed": true,
+        "nightChannel": null,
+        "temporary": null
+      }
+    ],
+    "release": {
+      "documents": [
+        "DW-M02"
+      ],
+      "evidence": [
+        "ACCOUNT_CHECK",
+        "STATEMENT"
+      ],
+      "conditions": [
+        "The customer must say where the money came from.",
+        "The bank must compare the customer's statement with its records and must not release the freeze if they do not match."
+      ]
+    },
+    "usualActivity": [
+      {
+        "accountType": "STUDENT",
+        "monthlyIn": 15000,
+        "largestPayment": 8000
+      },
+      {
+        "accountType": "SALARY",
+        "monthlyIn": 60000,
+        "largestPayment": 45000
+      },
+      {
+        "accountType": "PERSONAL",
+        "monthlyIn": 70000,
+        "largestPayment": 45000
+      },
+      {
+        "accountType": "AGENT",
+        "monthlyIn": 65000,
+        "largestPayment": 9000
+      }
+    ]
+  },
+  "NEON": {
+    "routes": [
+      {
+        "basis": "NB-M03",
+        "kind": "PERMANENT",
+        "evidence": [
+          "TRACE"
+        ],
+        "policeReportAbove": 25000,
+        "approvalAbove": null,
+        "maxPerRequest": null,
+        "severalRequestsAllowed": true,
+        "nightChannel": null,
+        "temporary": null
+      },
+      {
+        "basis": "NB-C14",
+        "kind": "TEMPORARY",
+        "evidence": [
+          "TRACE",
+          "STATEMENT"
+        ],
+        "policeReportAbove": null,
+        "approvalAbove": null,
+        "maxPerRequest": null,
+        "severalRequestsAllowed": true,
+        "nightChannel": null,
+        "temporary": {
+          "minutes": 30,
+          "renewable": true,
+          "confirmEvidence": [
+            "TRACE"
+          ],
+          "confirmPoliceReportAbove": 25000
+        }
+      }
+    ],
+    "release": {
+      "documents": [
+        "NB-M03"
+      ],
+      "evidence": [
+        "ACCOUNT_CHECK",
+        "STATEMENT"
+      ],
+      "conditions": [
+        "The account must support the customer's statement about where the money came from.",
+        "If the customer says the money is salary, the employer should have paid this account before.",
+        "If the customer's statement and the records disagree, the freeze stays."
+      ]
+    },
+    "usualActivity": [
+      {
+        "accountType": "STUDENT",
+        "monthlyIn": 20000,
+        "largestPayment": 7500
+      },
+      {
+        "accountType": "SALARY",
+        "monthlyIn": 80000,
+        "largestPayment": 45000
+      },
+      {
+        "accountType": "PERSONAL",
+        "monthlyIn": 60000,
+        "largestPayment": 45000
+      }
+    ]
+  },
+  "OHB": {
+    "routes": [
+      {
+        "basis": "OH-M05",
+        "kind": "PERMANENT",
+        "evidence": [
+          "TRACE",
+          "ACCOUNT_CHECK"
+        ],
+        "policeReportAbove": null,
+        "approvalAbove": null,
+        "maxPerRequest": null,
+        "severalRequestsAllowed": true,
+        "nightChannel": {
+          "from": "23:30",
+          "to": "06:00"
+        },
+        "temporary": null
+      }
+    ],
+    "release": {
+      "documents": [
+        "OH-M05"
+      ],
+      "evidence": [
+        "ACCOUNT_CHECK",
+        "TRACE"
+      ],
+      "conditions": [
+        "The bank must have an account check and a trace of the frozen payment before release.",
+        "Regular prior payments from the sender support release."
+      ]
+    },
+    "usualActivity": [
+      {
+        "accountType": "STUDENT",
+        "monthlyIn": 15000,
+        "largestPayment": 7000
+      },
+      {
+        "accountType": "SALARY",
+        "monthlyIn": 60000,
+        "largestPayment": 50000
+      },
+      {
+        "accountType": "PERSONAL",
+        "monthlyIn": 60000,
+        "largestPayment": 45000
+      }
+    ]
+  },
+  "SKY": {
+    "routes": [
+      {
+        "basis": "SK-M01",
+        "kind": "PERMANENT",
+        "evidence": [
+          "TRACE",
+          "STATEMENT"
+        ],
+        "policeReportAbove": null,
+        "approvalAbove": null,
+        "maxPerRequest": null,
+        "severalRequestsAllowed": true,
+        "nightChannel": null,
+        "temporary": null
+      }
+    ],
+    "release": {
+      "documents": [
+        "SK-M01"
+      ],
+      "evidence": [
+        "ACCOUNT_CHECK",
+        "STATEMENT"
+      ],
+      "conditions": [
+        "The requester must send an account check.",
+        "The caller must state where the money came from."
+      ]
+    },
+    "usualActivity": [
+      {
+        "accountType": "STUDENT",
+        "monthlyIn": 15000,
+        "largestPayment": 7000
+      },
+      {
+        "accountType": "SALARY",
+        "monthlyIn": 60000,
+        "largestPayment": 50000
+      },
+      {
+        "accountType": "PERSONAL",
+        "monthlyIn": 85000,
+        "largestPayment": 45000
+      }
+    ]
+  }
+}
