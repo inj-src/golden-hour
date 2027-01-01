@@ -18,3 +18,10 @@ test("what the case needs stays", () => {
 test("an unknown placeholder is left as it is", () => {
   assert.equal(masker({ callers: [] }).show("[NAME_9]"), "[NAME_9]");
 });
+
+test("phones and codes are hidden however they are written", () => {
+  const sent = masker({ callers: [] }).hide("Phone (01712) 345678 or 01712.345678, +88 (01712) 345-678. কোড ৫৫৯২১০, pin 4821, ok");
+  assert.doesNotMatch(sent, /345|678|৫৫৯|4821/);
+  const kept = "01-12-2026 500 Tk, 01.11.2026 850 Tk, pin 50,000, BC-1029, TX-7043816";
+  assert.equal(masker({ callers: [] }).hide(kept), kept);
+});

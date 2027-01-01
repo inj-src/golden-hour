@@ -1,7 +1,7 @@
 import { scrub } from "../log.ts";
 
 /** A PIN or one-time code somebody typed out: "my pin is 4821", "OTP: 559210". An amount after the word stays. */
-const SECRET = /((?:\bpin|\botp|\bcode|\bpassword|পিন|ওটিপি|কোড)(?:\s*(?:number|no|is|was|ta|holo|chilo|নম্বর|হলো|ছিল|[:=-]))*\s*)[\d০-৯]{4,8}(?![\d০-৯,]|\s*(?:tk|taka|টাকা|hajar|হাজার))/giu;
+const SECRET = /((?:\bpin|\botp|\bcode|\bpassword|পিন|ওটিপি|কোড)(?:\s*(?:number|no|is|was|ta|holo|chilo|নম্বর|হলো|ছিল|[:=-]))*\s*)[\d০-৯]{4,8}(?![\d০-৯]|,[\d০-৯]|\s*(?:tk|taka|টাকা|hajar|হাজার))/giu;
 
 /** Whose names to hide in one LLM call. */
 export type People = { callers: string[]; others?: string[] };

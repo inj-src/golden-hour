@@ -11,7 +11,7 @@ const MIN_CONFIDENCE = 80;
 /** One wrong digit in an amount or an id changes the case. */
 const MIN_DIGIT_CONFIDENCE = 60;
 const MIN_WORDS = 5;
-const MAX_PAGES = "4";
+const MAX_PAGES = 4;
 
 /** Words and the average confidence from tesseract's table, in reading order. */
 export function readTable(tsv: string) {
@@ -32,8 +32,13 @@ export async function readPdfHere(name: string, data: Uint8Array): Promise<strin
   try {
     const pdf = join(folder, "in.pdf");
     await writeFile(pdf, data);
-    await run("pdftoppm", ["-r", "200", "-gray", "-png", "-l", MAX_PAGES, pdf, join(folder, "page")], { timeout: 10_000 });
+    await run("pdftoppm", ["-r", "200", "-gray", "-png", "-l", String(MAX_PAGES + 1), pdf, join(folder, "page")], { timeout: 10_000 });
     const pages = (await readdir(folder)).filter((file) => file.endsWith(".png")).sort();
+    // Reading only the first pages could miss what the last one says, so a longer file goes to the LLM whole.
+    if (pages.length > MAX_PAGES) {
+      log.info("a file is too long to read here", { name });
+      return null;
+    }
     const read = await Promise.all(pages.map(async (page) =>
       readTable((await run("tesseract", [join(folder, page), "-", "-l", config.OCR_LANGUAGES, "--psm", "6", "tsv"], { timeout: 10_000 })).stdout)));
     const sure = read.length > 0 && read.every((page) => page.words >= MIN_WORDS && page.confidence >= MIN_CONFIDENCE && page.worstNumber >= MIN_DIGIT_CONFIDENCE);

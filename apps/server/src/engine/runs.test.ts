@@ -21,3 +21,13 @@ test("a run number that comes back is a new run", () => {
 test("a running run takes its events in any order", () => {
   assert.equal(belongs(message, { ended: false, last: 2 }), true);
 });
+
+test("a number sent again with other words stays in its run", () => {
+  const changed = { ...message, text: "something else" } as CityEvent;
+  assert.equal(belongs(changed, { ended: false, held: message, last: 6 }), true);
+});
+
+test("a run we only saw end takes its first events when it asks for them", () => {
+  assert.equal(belongs(joined("first"), { ended: true, last: 11, asked: true }), true);
+  assert.equal(belongs(joined("new"), { ended: true, held: joined("old"), last: 11, asked: true }), false);
+});
