@@ -17,6 +17,8 @@ import { followMoney, reachedFrom, type Trail, type TrailNode } from "./trace.ts
 
 const WATCH_MINUTES = 30;
 const LOOK_AGAIN_MINUTES = 3;
+/** How long we wait before we ask the LLM again to read a caller it could not read. */
+const READ_AGAIN_MS = 5000;
 
 /**
  * One pass over a theft case. It reads the facts as they are now and does whatever is next, so it can run
@@ -83,7 +85,7 @@ export async function advanceTheft(ctx: CaseContext) {
 async function readWhatIsNew(ctx: CaseContext, victim: Message): Promise<Reading | null> {
   const known = saidSoFar(ctx);
   const stillAnswering = ctx.actions.some((a) => a.type === "ASK_CALLER" && isPending(a));
-  if (victim.reading && (known === (ctx.state.statementsRead ?? 0) || stillAnswering)) return victim.reading;
+  if (victim.reading && !victim.reading.byKeywords && (known === (ctx.state.statementsRead ?? 0) || stillAnswering)) return victim.reading;
   try {
     const reading = await readMessage({ runId: ctx.run.id, city: ctx.city, message: victim, followUps: followUpsOf(ctx, victim), statements: ctx.statements, caseId: ctx.case.id, withinMs: timeToThink(ctx.run) });
     await remember(ctx, { statementsRead: known });
@@ -103,13 +105,14 @@ async function readWhatIsNew(ctx: CaseContext, victim: Message): Promise<Reading
 async function reportedTransfers(ctx: CaseContext, victim: Message, reading: Reading | null): Promise<{ all: Transfer[]; ours: Transfer[] }> {
   // A follow-up may name a payment from another account of the same customer.
   const accounts = [...new Set([...(ctx.case.victimAccount ? [ctx.case.victimAccount] : []), ...accountsToSearch(victim, reading, ctx.run.connectedBanks)])];
+  const asked = ctx.actions.some((a) => a.type === "REQUEST_FREEZE");
+  const settled = ctx.state.guessed && !asked && reading && !reading.byKeywords ? [] : ctx.case.transferRefs;
   const { transfers: all, how } = await resolveTransfers({
-    city: ctx.city, accounts, stated: [...new Set([...ctx.case.transferRefs, ...ctx.messages.flatMap((m) => claimedTransfers(m, ctx.statements))])], reading, now: ctx.now,
-    connectedBanks: ctx.run.connectedBanks, confirmed: ctx.case.transferRefs,
+    city: ctx.city, accounts, stated: [...new Set([...settled, ...ctx.messages.flatMap((m) => claimedTransfers(m, ctx.statements))])], reading, now: ctx.now,
+    connectedBanks: ctx.run.connectedBanks, confirmed: settled,
     forSomeoneElse: reading !== null && !reading.aboutOwnAccount,
   });
   const handled = await handledBy(ctx.run.id, all.map((t) => t.ref));
-  const asked = ctx.actions.some((a) => a.type === "REQUEST_FREEZE");
   const isOurs = (t: Transfer) => (handled.get(t.ref)?.id ?? ctx.case.id) === ctx.case.id || (asked && ctx.case.transferRefs.includes(t.ref));
   const transfers = all.filter(isOurs);
   const refs = transfers.map((t) => t.ref);
@@ -126,6 +129,9 @@ async function reportedTransfers(ctx: CaseContext, victim: Message, reading: Rea
       await doubt(ctx, `The caller speaks of ${claimed.toLocaleString("en-US")} Tk, but the records show ${total.toLocaleString("en-US")} Tk. We act on the records.`);
     }
   }
+  const named = ctx.messages.flatMap((m) => claimedTransfers(m, ctx.statements));
+  const guessed = reading?.byKeywords === true && refs.some((ref) => !named.includes(ref));
+  if (transfers.length && guessed !== (ctx.state.guessed ?? false)) await remember(ctx, { guessed });
   return { all, ours: transfers };
 }
 
@@ -151,7 +157,7 @@ async function handleUnknownPayment(ctx: CaseContext, victim: Message, reading: 
   await askFor(ctx, [...questions], "We can't tell yet which payment the caller means.");
   // Somebody who is looking for the payment's id may still find it, so we turn them down only at the very end.
   if (!lastCall && (waitingFor(ctx, [...questions]) || promised(ctx, [...questions]))) return;
-  if (!lastCall && saidSoFar(ctx) !== (ctx.state.statementsRead ?? 0)) return advanceSoon(ctx.run.id, ctx.case.id);
+  if (!lastCall && saidSoFar(ctx) !== (ctx.state.statementsRead ?? 0)) return advanceSoon(ctx.run.id, ctx.case.id, new Date(Date.now() + READ_AGAIN_MS));
   const stated = (await Promise.all(claimedTransfers(victim, ctx.statements).map((ref) => findTransfer(ctx.city, ref)))).filter((t) => t !== null);
   const someoneElses = stated.length > 0;
   const unread = !reading || reading.byKeywords === true;
@@ -373,6 +379,6 @@ async function closeWhenDone(ctx: CaseContext, reading: Reading | null, trail: T
     evidence: [...trail.movements.map((m) => m.ref), ...trail.nodes.map((n) => n.account.account_id), ...ctx.statements.map((s) => s.id)],
     fallback: frozen
       ? `We froze ${tk(frozen)} of the ${tk(trail.total)} you reported. Your bank will contact you about getting it back. Please change your PIN and share no codes with anyone.`
-      : `We traced the ${tk(trail.total)} you reported, but it was gone before it could be frozen. Please file a police report and change your PIN now.`,
+      : `We traced the ${tk(trail.total)} you reported, but we could not freeze it for good. Please file a police report and change your PIN now.`,
   });
 }

@@ -12,6 +12,9 @@ test("messages are sorted by their words in three languages", () => {
     ["amar 9 hajar taka kete niyeche", "THEFT_REPORT"],
     ["My salary is frozen, please release it", "RELEASE_REQUEST"],
     ["আমার বেতন আটকে আছে", "RELEASE_REQUEST"],
+    ["amar 8,000 taka atke ache", "RELEASE_REQUEST"],
+    ["আমার টাকা ফ্রিজ করা হয়েছে", "RELEASE_REQUEST"],
+    ["আপনাদের অফিস কোথায়, কখন খোলা?", "GENERAL_QUESTION"],
     ["What is my balance?", "ACCOUNT_QUESTION"],
     ["Shukrobar branch khola?", "GENERAL_QUESTION"],
     ["Thank you so much", "NOT_A_REQUEST"],
@@ -24,15 +27,23 @@ test("a possible theft is never taken for something harmless", () => {
   assert.equal(read("My account was hacked and is now frozen").intent, "THEFT_REPORT");
   assert.equal(read("please see this, thanks", { attachments: [{}] }).intent, "THEFT_REPORT", "a file is proof of something");
   assert.equal(read("please see this, thanks", { transferRef: "TX-1" }).intent, "THEFT_REPORT");
+  assert.equal(read("Someone took 35,000 tk from my account, when will I get it back?").intent, "THEFT_REPORT", "a sum outweighs a service word");
+  for (const text of ["অচেনা নম্বরে ২০০০০ টাকা চলে গেছে, ওই অ্যাকাউন্ট ফ্রিজ করুন", "টাকা চলে গেছে, আটকে দিন", "20 hajar taka chole gese, taka ta atke din"]) assert.equal(read(text).intent, "THEFT_REPORT", text);
+  for (const text of ["I paid a fee to release the loan. The loan never arrived", "ফিরে এসে দেখি আমার টাকা উধাও", "Thanks. The payment is TX-1234"]) assert.equal(read(text).intent, "THEFT_REPORT", text);
+  assert.notEqual(read("When is the next mobile app release?").intent, "RELEASE_REQUEST");
   assert.equal(read("asdf").intent, "THEFT_REPORT", "we can't place it");
 });
 
 test("a sum is read in every way people write it", () => {
-  for (const text of ["85,000 taka", "৮৫,০০০ টাকা", "85 hajar", "৮৫ হাজার টাকা", "0.85 lakh"]) assert.deepEqual(read(text).amounts, [85_000], text);
+  for (const text of ["85,000 taka", "৮৫,০০০ টাকা", "85 hajar", "৮৫ হাজার টাকা", "0.85 lakh", "Tk 85,000", "BDT 85000", "৳85,000"]) assert.deepEqual(read(text).amounts, [85_000], text);
 });
 
 test("no sum is guessed from a phone number, an id or several sums", () => {
   assert.deepEqual(read("call 01712345678 about NB-5000 and TX-1234567").amounts, []);
+  assert.deepEqual(read("pin 1234 tk 5000").amounts, [5000]);
+  assert.deepEqual(read("code 4521\ntaka gese").amounts, []);
+  assert.deepEqual(read("I paid 35,000 tk last night. Is BDT 8000 missing?").amounts, []);
+  assert.deepEqual(read("bkash taka 01712345678").amounts, []);
   assert.deepEqual(read("they promised 2 lakh and I paid 7 hajar").amounts, []);
 });
 

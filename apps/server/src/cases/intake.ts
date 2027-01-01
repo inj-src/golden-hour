@@ -30,10 +30,11 @@ export async function readNewMessage(runId: string, messageId: string, attempt =
   try {
     if (!message.reading) await readMessage({ runId, city: cityFor(run.cityRunId), message, statements: [], withinMs: timeToThink(run) });
   } catch (error) {
-    // A theft can't wait for the LLM. With a transfer's id or a sum we can already start from the records. Anything
-    // else is tried a few times, and then sorted by its words, so that nobody is left without an answer.
+    // A theft can't wait for the LLM. With a transfer's id we can already start from the records, and with a sum too once
+    // a second try has failed: one slow call must not decide what a message is. Anything else is tried a few times, and
+    // then sorted by its words, so that nobody is left without an answer.
     const reading = readByKeywords(message);
-    const canStart = message.transferRef !== null || (reading.intent === "THEFT_REPORT" && reading.amounts.length > 0);
+    const canStart = message.transferRef !== null || (attempt > 1 && reading.intent === "THEFT_REPORT" && reading.amounts.length > 0);
     if (!canStart && attempt < TRIES_TO_READ && timeToThink(run) > 0) throw error;
     log.error("sorting a message without the LLM", error, { message: messageId });
     await db.update(tables.messages).set({ reading }).where(messageKey(runId, messageId));
