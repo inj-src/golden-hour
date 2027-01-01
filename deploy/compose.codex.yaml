@@ -1,0 +1,9 @@
+# Optional: LLM calls through a Codex login instead of an API key. Use it with the main file:
+#   COMPOSE_FILE=compose.yaml:compose.codex.yaml in .env, with OPENAI_BASE_URL=http://codex:8317/v1
+# codex/config.yaml holds the client key that OPENAI_API_KEY repeats. It is made on the server and not kept in git.
+# Sign in once: docker compose exec codex ./CLIProxyAPI -codex-device-login
+services:
+  codex:
+    image: docker.io/eceasy/cli-proxy-api:latest
+    restart: unless-stopped
+    volumes: ["./codex/config.yaml:/CLIProxyAPI/config.yaml:ro", "./codex/auth:/root/.cli-proxy-api"]
